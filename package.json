@@ -1,0 +1,40 @@
+{
+  "name": "dsh-audio-cinema",
+  "version": "0.4.1",
+  "description": "音影院：DeepSeek Harness 原生音乐 + 影视插件。落雪音乐风格界面并兼容 LX 自定义源脚本，zyfun 风格影视站点源（兼容完整备份 tbl_site 与 T0 XML / T1 JSON 适配器），支持搜索、在线播放、歌词、直链与 HLS 线路。",
+  "keywords": ["dsh-plugin", "deepseek-harness", "music", "film", "movie", "player", "lx-music", "zyfun", "hls", "audio-cinema"],
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22", "dsh": ">=0.1.5-rc.1" },
+  "main": "src/host.mjs",
+  "exports": { ".": "./src/host.mjs", "./client": "./lib/client.js" },
+  "files": ["src/", "lib/client.js", "scripts/", "test/", "docs/", "examples/", "cordis.patch.yml", "README.md", "CHANGELOG.md", "VERSION", "LICENSE", "NOTICE"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-api-remotes"]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.2",
+    "@deepseek-ai/schemastery": "^3.18.2",
+    "@deepseek-ai/dsh-storage-domain": ">=0.1.5-rc.1 || >=0.2.1-rc.3",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.1.5-rc.1 || >=0.2.1-rc.3",
+    "zod": "^3.24.0 || ^4.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:live": "node scripts/live-source-check.mjs",
+    "version:show": "node scripts/version.mjs",
+    "version:check": "node scripts/version.mjs check",
+    "version:patch": "node scripts/version.mjs patch",
+    "version:minor": "node scripts/version.mjs minor",
+    "version:major": "node scripts/version.mjs major",
+    "release:patch": "node scripts/version.mjs patch && node scripts/build.mjs",
+    "release:minor": "node scripts/version.mjs minor && node scripts/build.mjs",
+    "release:major": "node scripts/version.mjs major && node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs"
+  }
+}

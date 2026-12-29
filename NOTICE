@@ -1,0 +1,46 @@
+音影院（dsh-audio-cinema）
+Copyright (c) 2026 Audio Cinema contributors
+SPDX-License-Identifier: MIT（本项目自身代码，见 LICENSE）
+
+本软件包含或派生自以下第三方开源项目：
+
+1. lx-music-desktop（落雪音乐桌面端）
+   项目地址：https://github.com/lyswhut/lx-music-desktop
+   许可：Apache License 2.0（SPDX: Apache-2.0）
+   版权：lx-music-desktop contributors
+
+   涉及的文件与内容：
+   - src/music/lx-sdk.mjs
+       移植自 lx-music-desktop 2.x 的曲库搜索实现：
+         src/renderer/utils/musicSdk/{kw,kg,tx,wy,mg}/musicSearch.js
+         src/renderer/utils/musicSdk/utils.js（formatSingerName、decodeName 语义）
+         src/renderer/utils/musicSdk/tx/utils/crypto.js（zzcSign 签名算法）
+         src/renderer/utils/musicSdk/wy/utils/crypto.js（eapi 加密参数生成）
+         src/renderer/utils/musicSdk/wy/utils/index.js（eapiRequest 请求形态）
+         src/renderer/utils/musicSdk/mg/musicSearch.js（createSignature 签名算法）
+   已做的修改：去掉对 Electron/needle 请求层的依赖，改为调用本插件统一的
+   upstreamText(fetchImpl, …)；对上游返回结构做了容错（如酷狗错误码顶层/嵌套两种形状、
+   网易云 privilege 位置、咪咕封面相对地址等）；输出归一为本插件的 track 结构。
+
+   - src/music/lx-runtime.mjs、src/music/lx-worker.mjs
+       按 lx-music-desktop 2.x 自定义源接口（src/main/modules/userApi/renderer/preload.js
+       及 src/common/types/user_api.d.ts）的公开语义，用 Node worker_threads + vm 独立重写，
+       使导入的落雪自定义源脚本可在音影院中运行。未拷贝其 preload 源码。
+
+   界面（src/ui.mjs、src/cinema.css）为参考落雪音乐桌面端布局的独立实现，未拷贝其界面源码。
+
+2. hls.js
+   项目地址：https://github.com/video-dev/hls.js
+   许可：Apache License 2.0（SPDX: Apache-2.0）
+   版权：hls.js contributors
+   以 vendor/hls.min.js（v1.7.5）原样内联进构建产物 lib/client.js，许可全文见 vendor/hls.js.LICENSE。
+
+3. zyfun（原 ZyPlayer）
+   项目地址：https://github.com/Hiram-Wong/zyfun
+   许可：GNU Affero General Public License v3.0（SPDX: AGPL-3.0）
+   本项目未复制 zyfun 源码。src/film/ 下的站点配置兼容（tbl_site 备份形状、站点字段）、
+   T0 XML / T1 JSON 适配器的请求参数习惯（如 T1 详情用 ac=detail、T0 搜索用 ac=list）
+   与 playUrl（json: 解析 / 地址拼接）行为，是依据其公开的数据库结构与接口行为观察做的
+   独立兼容实现。zyfun 的许可全文见其仓库。
+
+Apache License 2.0 全文：https://www.apache.org/licenses/LICENSE-2.0

@@ -1,0 +1,49 @@
+{
+  "format": "audiocinema-source",
+  "version": 1,
+  "id": "example-music-post",
+  "name": "示例音源（POST 请求）",
+  "description": "演示 POST JSON 请求体、模板字段拼接与多平台：搜索用 POST，播放地址里拼接歌手与歌名。",
+  "providers": [
+    { "id": "qq", "name": "平台 A" },
+    { "id": "wy", "name": "平台 B" }
+  ],
+  "qualitys": ["128k", "320k", "flac"],
+  "search": {
+    "method": "POST",
+    "url": "https://music-api.example.com/v2/search",
+    "headers": {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer YOUR_TOKEN_HERE"
+    },
+    "body": {
+      "keyword": "{{keyword}}",
+      "page": "{{page}}",
+      "size": "{{limit}}",
+      "platform": "{{provider}}"
+    },
+    "list": "result.items",
+    "map": {
+      "id": "songmid",
+      "title": "title",
+      "artist": "{{singers|first}}",
+      "album": "album.name",
+      "cover": "coverUrl",
+      "duration": "interval"
+    }
+  },
+  "url": {
+    "method": "GET",
+    "url": "https://music-api.example.com/v2/url?mid={{id}}&name={{track.title|url}}&quality={{quality}}&br={{br}}",
+    "result": "result.url",
+    "mediaHeaders": {
+      "Referer": "https://music.example.com/",
+      "User-Agent": "Mozilla/5.0"
+    }
+  },
+  "lyric": {
+    "method": "GET",
+    "url": "https://music-api.example.com/v2/lyric?mid={{id}}",
+    "result": "result.lrc"
+  }
+}

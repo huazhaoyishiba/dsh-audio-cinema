@@ -1,0 +1,45 @@
+{
+  "format": "audiocinema-source",
+  "version": 1,
+  "id": "example-music-api",
+  "name": "示例音源（模板）",
+  "description": "演示 audiocinema-source 配置格式：GET 搜索、取播放地址、歌词、封面。把 example.com 换成你自己的接口域名即可。",
+  "author": "音影院",
+  "homepage": "https://example.com/music-api",
+  "providers": [
+    { "id": "default", "name": "示例平台" }
+  ],
+  "qualitys": ["128k", "320k"],
+  "qualityMap": { "128k": 128000, "320k": 320000 },
+  "search": {
+    "method": "GET",
+    "url": "https://music-api.example.com/v1/search?keyword={{keyword|url}}&page={{page}}&limit={{limit}}",
+    "headers": { "Accept": "application/json" },
+    "list": "data.songs",
+    "map": {
+      "id": "id",
+      "title": "name",
+      "artist": "artist",
+      "album": "album",
+      "cover": "cover",
+      "duration": "duration"
+    },
+    "hasMore": true
+  },
+  "url": {
+    "method": "GET",
+    "url": "https://music-api.example.com/v1/song/{{track.id}}/url?quality={{quality}}&br={{br}}",
+    "headers": { "Accept": "application/json" },
+    "result": "data.url"
+  },
+  "lyric": {
+    "method": "GET",
+    "url": "https://music-api.example.com/v1/song/{{track.id}}/lyric",
+    "result": "data.lyric"
+  },
+  "pic": {
+    "method": "GET",
+    "url": "https://music-api.example.com/v1/song/{{track.id}}/pic",
+    "result": "data.url"
+  }
+}

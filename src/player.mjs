@@ -1,0 +1,553 @@
+// 播放器控制器（与界面无关，纯浏览器脚本，由构建脚本内联进 client.js）。
+// 不持有任何 DOM 引用以外的框架状态，面板卸载后音乐继续播放。
+
+const PREFS_KEY = 'audiocinema.player.v1';
+
+/** 解析 LRC 歌词，返回按时间排序的 [{time, text}]；无时间戳时整段作为静态歌词。 */
+export function parseLrc(input) {
+  if (typeof input !== 'string' || !input.trim()) return [];
+  const lines = [];
+  let offset = 0;
+  const offsetMatch = /\[offset:\s*([+-]?\d+)\s*\]/i.exec(input);
+  if (offsetMatch) offset = Number(offsetMatch[1]) / 1000;
+  const stamp = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+  for (const raw of input.split(/\r?\n/)) {
+    const times = [];
+    let match;
+    stamp.lastIndex = 0;
+    while ((match = stamp.exec(raw)) !== null) {
+      const minutes = Number(match[1]);
+      const seconds = Number(match[2]);
+      const fraction = match[3] ? Number(match[3].padEnd(3, '0').slice(0, 3)) / 1000 : 0;
+      times.push(minutes * 60 + seconds + fraction);
+    }
+    const text = raw.replace(stamp, '').replace(/^\[[a-z]+:.*?\]\s*/i, '').trim();
+    if (times.length === 0 || !text) continue;
+    for (const time of times) lines.push({ time: Math.max(0, time - offset), text });
+  }
+  lines.sort((a, b) => a.time - b.time);
+  if (lines.length > 0) return lines;
+  // 没有时间戳：当作纯文本歌词静态展示。
+  return input.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((text) => ({ time: -1, text }));
+}
+
+export function createPlayer({ rpc, audio, storage = null }) {
+  const listeners = new Set();
+  const state = {
+    ready: false,
+    busy: false,
+    snapshot: null,
+    view: 'search',
+    keyword: '',
+    provider: '',
+    result: [],
+    resultPage: 0,
+    resultHasMore: false,
+    resultKeyword: '',
+    searching: false,
+    searchError: '',
+    queue: [],
+    queueIndex: -1,
+    status: 'idle', // idle | resolving | playing | paused | error
+    error: '',
+    position: 0,
+    duration: 0,
+    volume: 0.8,
+    muted: false,
+    mode: 'list',
+    lyricsOpen: false,
+    lyrics: { loading: false, lines: [], current: -1, error: '' },
+    queueOpen: false,
+    importOpen: false,
+    importBusy: false,
+    importError: '',
+    toasts: [],
+  };
+  let searchSeq = 0;
+  let resolveSeq = 0;
+  let lyricSeq = 0;
+  let failStreak = 0;
+  let toastSeq = 0;
+  let prefs = {};
+
+  const emit = () => { for (const fn of [...listeners]) { try { fn(state); } catch { /* 界面异常不应影响播放 */ } } };
+  const set = (patch) => { Object.assign(state, patch); emit(); };
+
+  function persist() {
+    if (!storage) return;
+    try {
+      storage.setItem(PREFS_KEY, JSON.stringify({
+        volume: state.volume, muted: state.muted, mode: state.mode, queue: state.queue.slice(0, 300), queueIndex: state.queueIndex,
+      }));
+    } catch { /* 存储空间不足时忽略 */ }
+  }
+
+  function loadPrefs() {
+    if (!storage) return {};
+    try {
+      const parsed = JSON.parse(storage.getItem(PREFS_KEY) || '{}');
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch { return {}; }
+  }
+
+  function toast(text, kind = 'info') {
+    const id = ++toastSeq;
+    state.toasts = [...state.toasts.slice(-2), { id, text, kind }];
+    emit();
+    setTimeout(() => {
+      state.toasts = state.toasts.filter((item) => item.id !== id);
+      emit();
+    }, kind === 'error' ? 5200 : 2800);
+  }
+
+  const keyOf = (track) => `${track?.provider ?? ''}|${track?.id ?? ''}`;
+  const currentTrack = () => (state.queueIndex >= 0 && state.queueIndex < state.queue.length ? state.queue[state.queueIndex] : null);
+  const errorText = (error) => (error && error.message ? error.message : String(error ?? '未知错误')).replace(/^Error:\s*/, '');
+
+  function isFavorite(track) {
+    const list = state.snapshot?.favorites ?? [];
+    const key = keyOf(track);
+    return list.some((item) => keyOf(item) === key);
+  }
+
+  function applySnapshot(snapshot) {
+    state.snapshot = snapshot;
+    const active = snapshot.sources.find((item) => item.id === snapshot.activeSourceId) ?? null;
+    if (!active || !active.providers.some((item) => item.id === state.provider)) {
+      state.provider = active?.providers[0]?.id ?? '';
+    }
+    state.queue = state.queue.slice(0, 300);
+    emit();
+  }
+
+  async function init() {
+    prefs = loadPrefs();
+    if (typeof prefs.volume === 'number' && prefs.volume >= 0 && prefs.volume <= 1) state.volume = prefs.volume;
+    if (typeof prefs.muted === 'boolean') state.muted = prefs.muted;
+    if (['list', 'single', 'shuffle'].includes(prefs.mode)) state.mode = prefs.mode;
+    if (Array.isArray(prefs.queue)) {
+      state.queue = prefs.queue.filter((item) => item && typeof item.id === 'string' && typeof item.title === 'string').slice(0, 300);
+      state.queueIndex = Number.isInteger(prefs.queueIndex) && prefs.queueIndex >= 0 && prefs.queueIndex < state.queue.length ? prefs.queueIndex : -1;
+    }
+    audio.volume = state.volume;
+    audio.muted = state.muted;
+    try {
+      const snapshot = await rpc.state();
+      applySnapshot(snapshot);
+      if (!snapshot.sources.some((item) => item.id === snapshot.activeSourceId)) state.view = 'sources';
+      state.volume = snapshot.settings.volume ?? state.volume;
+      state.mode = snapshot.settings.playMode ?? state.mode;
+      audio.volume = state.volume;
+    } catch (error) {
+      state.error = `音源服务未就绪：${errorText(error)}`;
+    }
+    state.ready = true;
+    emit();
+  }
+
+  // ---- 播放核心 ----
+
+  function resetLyrics() {
+    lyricSeq += 1;
+    state.lyrics = { loading: false, lines: [], current: -1, error: '' };
+  }
+
+  async function loadLyric(track, seq) {
+    const myLyricSeq = ++lyricSeq;
+    state.lyrics = { loading: true, lines: [], current: -1, error: '' };
+    emit();
+    try {
+      const result = await rpc.lyric({ track });
+      if (myLyricSeq !== lyricSeq || seq !== resolveSeq) return;
+      const lines = result.lyric ? parseLrc(result.lyric) : [];
+      state.lyrics = { loading: false, lines, current: -1, error: lines.length ? '' : (result.error || '暂无歌词') };
+    } catch (error) {
+      if (myLyricSeq !== lyricSeq || seq !== resolveSeq) return;
+      state.lyrics = { loading: false, lines: [], current: -1, error: errorText(error) };
+    }
+    updateCurrentLyric();
+    emit();
+  }
+
+  function updateCurrentLyric() {
+    const lines = state.lyrics.lines;
+    if (!lines.length) return;
+    if (lines[0].time < 0) { state.lyrics.current = 0; return; }
+    const at = state.position + 0.25;
+    let index = -1;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (lines[i].time <= at) index = i; else break;
+    }
+    state.lyrics.current = index;
+  }
+
+  async function playAt(index, { auto = false } = {}) {
+    const track = state.queue[index];
+    if (!track) return;
+    state.queueIndex = index;
+    const seq = ++resolveSeq;
+    state.status = 'resolving';
+    state.error = '';
+    state.position = 0;
+    state.duration = Number(track.duration) || 0;
+    resetLyrics();
+    persist();
+    emit();
+    try {
+      const resolved = await rpc.resolve({ track });
+      if (seq !== resolveSeq) return;
+      audio.src = resolved.url;
+      audio.currentTime = 0;
+      audio.volume = state.volume;
+      audio.muted = state.muted;
+      loadLyric(track, seq).catch(() => {});
+      recordHistory(track);
+      const played = audio.play();
+      if (played && typeof played.catch === 'function') {
+        await played.catch((error) => {
+          if (seq !== resolveSeq) return;
+          if (error && error.name === 'AbortError') return;
+          failStreak += 1;
+          set({ status: 'error', error: error && error.name === 'NotAllowedError' ? '浏览器阻止了自动播放，请点击播放按钮' : '无法开始播放，请检查音频是否可用' });
+          scheduleAutoSkip();
+        });
+      }
+    } catch (error) {
+      if (seq !== resolveSeq) return;
+      failStreak += 1;
+      set({ status: 'error', error: errorText(error) });
+      toast(`《${track.title}》播放失败：${errorText(error)}`, 'error');
+      scheduleAutoSkip(auto);
+    }
+  }
+
+  function scheduleAutoSkip(manual = false) {
+    const count = state.queue.length;
+    if (count <= 1) return;
+    if (manual) return;
+    if (failStreak >= count) { failStreak = 0; return; }
+    const nextIndex = nextIndexByMode(false);
+    if (nextIndex === state.queueIndex) return;
+    const timer = setTimeout(() => {
+      if (state.status !== 'error') return;
+      playAt(nextIndex, { auto: true });
+    }, 1400);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  }
+
+  function recordHistory(track) {
+    const snapshot = state.snapshot;
+    if (!snapshot) return;
+    const key = keyOf(track);
+    snapshot.history = [track, ...snapshot.history.filter((item) => keyOf(item) !== key)].slice(0, 200);
+    rpc.action({ type: 'history.add', track }).then((next) => { applySnapshot(next); }).catch(() => {});
+  }
+
+  function nextIndexByMode(auto) {
+    const count = state.queue.length;
+    if (!count) return -1;
+    if (state.mode === 'single' && auto) return state.queueIndex;
+    if (state.mode === 'shuffle' && count > 1) {
+      let index = state.queueIndex;
+      for (let i = 0; i < 8 && index === state.queueIndex; i += 1) index = Math.floor(Math.random() * count);
+      if (index === state.queueIndex) index = (state.queueIndex + 1) % count;
+      return ((index % count) + count) % count;
+    }
+    return (state.queueIndex + 1) % count;
+  }
+
+  function playList(tracks, index = 0) {
+    if (!Array.isArray(tracks) || !tracks[index]) return;
+    failStreak = 0;
+    state.queue = tracks.slice();
+    persist();
+    playAt(index);
+  }
+
+  /** 只暂停音频，不改队列（切到影视播放时调用；回来后点播放即可续播）。 */
+  function pause() {
+    try { if (audio && !audio.paused) audio.pause(); } catch { /* 忽略 */ }
+  }
+
+  function togglePlay() {
+    if (state.status === 'playing') { audio.pause(); return; }
+    if (state.status === 'paused') {
+      const played = audio.play();
+      if (played && typeof played.catch === 'function') played.catch((error) => set({ status: 'error', error: errorText(error) }));
+      return;
+    }
+    if (state.status === 'idle') {
+      if (state.queue.length) playAt(Math.max(state.queueIndex, 0));
+      else toast('先从搜索、收藏或历史中选择一首歌');
+      return;
+    }
+    if (state.status === 'error' && currentTrack()) { failStreak = 0; playAt(state.queueIndex); }
+  }
+
+  function next() {
+    if (!state.queue.length) return;
+    failStreak = 0;
+    const index = state.queue.length === 1 && state.mode !== 'shuffle' ? state.queueIndex : nextIndexByMode(false);
+    if (index === state.queueIndex) { audio.currentTime = 0; playAt(index); } else playAt(index);
+  }
+
+  function prev() {
+    if (!state.queue.length) return;
+    if (state.position > 3 && state.status !== 'error') { seek(0); return; }
+    failStreak = 0;
+    const index = (state.queueIndex - 1 + state.queue.length) % state.queue.length;
+    playAt(index);
+  }
+
+  function seek(seconds) {
+    const target = Math.max(0, Math.min(Number(seconds) || 0, state.duration || Number(seconds) || 0));
+    if (state.status === 'playing' || state.status === 'paused') {
+      try { audio.currentTime = target; } catch { /* 元数据尚未就绪 */ }
+      state.position = target;
+      updateCurrentLyric();
+      emit();
+    }
+  }
+
+  function setVolume(value) {
+    const volume = Math.max(0, Math.min(1, Number(value) || 0));
+    state.volume = Math.round(volume * 100) / 100;
+    audio.volume = state.volume;
+    if (state.volume > 0 && audio.muted) { audio.muted = false; state.muted = false; }
+    persist();
+    emit();
+    if (state.snapshot) rpc.action({ type: 'settings.update', settings: { volume: state.volume } }).catch(() => {});
+  }
+
+  function toggleMute() {
+    state.muted = !audio.muted;
+    audio.muted = state.muted;
+    persist();
+    emit();
+  }
+
+  function cycleMode() {
+    const order = ['list', 'single', 'shuffle'];
+    state.mode = order[(order.indexOf(state.mode) + 1) % order.length];
+    persist();
+    emit();
+    if (state.snapshot) rpc.action({ type: 'settings.update', settings: { playMode: state.mode } }).then(applySnapshot).catch(() => {});
+  }
+
+  async function setQuality(quality) {
+    if (!state.snapshot) return;
+    try { applySnapshot(await rpc.action({ type: 'settings.update', settings: { quality } })); }
+    catch (error) { toast(errorText(error), 'error'); }
+  }
+
+  // ---- 搜索与音源 ----
+
+  async function search({ append = false } = {}) {
+    const keyword = state.keyword.trim();
+    if (!keyword) { set({ result: [], resultKeyword: '', resultHasMore: false, resultPage: 0, searchError: '' }); return; }
+    const active = state.snapshot?.sources.find((item) => item.id === state.snapshot.activeSourceId);
+    if (!active) {
+      state.searching = false;
+      state.result = [];
+      state.resultKeyword = '';
+      state.resultHasMore = false;
+      state.searchError = state.snapshot ? '还没有可用的音源，请先导入落雪音乐自定义源脚本（.js）或音源配置' : '音源服务尚未就绪，请稍后再试';
+      emit();
+      return;
+    }
+    if (state.searching) return;
+    if (append && (!state.resultHasMore || state.searching)) return;
+    const seq = ++searchSeq;
+    const page = append ? state.resultPage + 1 : 1;
+    state.searching = true;
+    state.searchError = '';
+    emit();
+    try {
+      const result = await rpc.search({ keyword, page, limit: 30, provider: state.provider || undefined });
+      if (seq !== searchSeq) return;
+      let tracks = result.tracks;
+      if (append) {
+        const seen = new Set(state.result.map(keyOf));
+        tracks = [...state.result, ...tracks.filter((item) => !seen.has(keyOf(item)))];
+      }
+      state.result = tracks;
+      state.resultPage = result.page;
+      state.resultHasMore = result.hasMore;
+      state.resultKeyword = keyword;
+    } catch (error) {
+      if (seq !== searchSeq) return;
+      state.searchError = errorText(error);
+    }
+    state.searching = false;
+    emit();
+  }
+
+  function cancelSearch() {
+    searchSeq += 1;
+    state.searching = false;
+    emit();
+  }
+
+  function setKeyword(keyword) {
+    state.keyword = String(keyword ?? '');
+    if (state.searchError) state.searchError = '';
+    emit();
+  }
+
+  function setProvider(provider) {
+    state.provider = provider;
+    emit();
+    if (state.keyword.trim() && state.view === 'search') search();
+  }
+
+  function setView(view) {
+    if (state.view === view) return;
+    state.view = view;
+    emit();
+  }
+
+  async function toggleFavorite(track) {
+    try {
+      const before = isFavorite(track);
+      applySnapshot(await rpc.action({ type: 'favorite.toggle', track }));
+      toast(before ? '已取消收藏' : '已加入收藏');
+    } catch (error) { toast(errorText(error), 'error'); }
+  }
+
+  async function clearHistory() {
+    try { applySnapshot(await rpc.action({ type: 'history.clear' })); toast('已清空播放历史'); }
+    catch (error) { toast(errorText(error), 'error'); }
+  }
+
+  async function importSource({ url = '', text = '' } = {}) {
+    if (state.importBusy) return false;
+    state.importBusy = true;
+    state.importError = '';
+    emit();
+    try {
+      const input = url.trim() ? { url: url.trim() } : { text };
+      const next = await rpc.action({ type: 'source.import', input });
+      state.importBusy = false;
+      state.importOpen = false;
+      state.provider = '';
+      state.view = 'sources';
+      applySnapshot(next);
+      toast('音源已导入并生效');
+      return true;
+    } catch (error) {
+      state.importBusy = false;
+      state.importError = errorText(error);
+      emit();
+      return false;
+    }
+  }
+
+  async function activateSource(id) {
+    try {
+      const before = state.snapshot?.activeSourceId;
+      const next = await rpc.action({ type: 'source.setActive', id });
+      if (before !== id) { state.provider = ''; state.result = []; state.resultPage = 0; state.resultHasMore = false; state.resultKeyword = ''; state.searchError = ''; }
+      applySnapshot(next);
+      toast('已切换当前音源');
+    } catch (error) { toast(errorText(error), 'error'); }
+  }
+
+  async function removeSource(id) {
+    try {
+      const before = state.snapshot?.activeSourceId;
+      const next = await rpc.action({ type: 'source.remove', id });
+      const active = next.sources.find((item) => item.id === next.activeSourceId);
+      if (!active) {
+        state.provider = '';
+        state.view = 'sources';
+        state.result = [];
+        state.resultPage = 0;
+        state.resultHasMore = false;
+        state.resultKeyword = '';
+        state.searchError = '';
+      } else if (before === id) {
+        state.provider = '';
+        state.result = [];
+        state.resultPage = 0;
+        state.resultHasMore = false;
+        state.resultKeyword = '';
+        state.searchError = '';
+      }
+      applySnapshot(next);
+      toast('音源已移除');
+    }
+    catch (error) { toast(errorText(error), 'error'); }
+  }
+
+  function openImport(open = true) {
+    state.importOpen = open;
+    state.importError = '';
+    emit();
+  }
+
+  // ---- 音频元素事件 ----
+
+  const onTime = () => {
+    state.position = audio.currentTime || 0;
+    if (Number.isFinite(audio.duration) && audio.duration > 0 && Math.abs(audio.duration - state.duration) > 0.2) state.duration = audio.duration;
+    updateCurrentLyric();
+    emit();
+  };
+  const onMeta = () => { if (Number.isFinite(audio.duration) && audio.duration > 0) { state.duration = audio.duration; emit(); } };
+  const onPlaying = () => { failStreak = 0; set({ status: 'playing', error: '' }); };
+  const onPause = () => { if (state.status === 'playing') set({ status: 'paused' }); };
+  const onWaiting = () => { /* 缓冲中：保持现有状态 */ };
+  const onEnded = () => {
+    if (state.mode === 'single') { audio.currentTime = 0; const played = audio.play(); if (played && played.catch) played.catch(() => {}); return; }
+    if (!state.queue.length) { set({ status: 'paused', position: state.duration }); return; }
+    const index = nextIndexByMode(true);
+    playAt(index, { auto: true });
+  };
+  const onError = () => {
+    if (!audio.src || state.status === 'idle') return;
+    if (!currentTrack()) return;
+    failStreak += 1;
+    set({ status: 'error', error: '音频加载失败，可能已失效或网络异常' });
+    scheduleAutoSkip();
+  };
+  const onVolume = () => { state.muted = audio.muted; emit(); };
+
+  const bound = { timeupdate: onTime, loadedmetadata: onMeta, durationchange: onMeta, playing: onPlaying, pause: onPause, waiting: onWaiting, ended: onEnded, error: onError, volumechange: onVolume };
+
+  function bind() {
+    if (!audio.addEventListener) return () => {};
+    for (const [event, handler] of Object.entries(bound)) audio.addEventListener(event, handler);
+    return () => { for (const [event, handler] of Object.entries(bound)) audio.removeEventListener(event, handler); };
+  }
+
+  function toggleLyrics(open) {
+    state.lyricsOpen = open === undefined ? !state.lyricsOpen : !!open;
+    emit();
+  }
+
+  function toggleQueue(open) {
+    state.queueOpen = open === undefined ? !state.queueOpen : !!open;
+    emit();
+  }
+
+  function removeFromQueue(index) {
+    if (index < 0 || index >= state.queue.length) return;
+    const removingCurrent = index === state.queueIndex;
+    state.queue = state.queue.filter((_, i) => i !== index);
+    if (!state.queue.length) {
+      audio.pause(); audio.removeAttribute?.('src'); if (audio.load) audio.load();
+      state.queueIndex = -1; state.status = 'idle'; state.position = 0; state.duration = 0; resetLyrics();
+    } else if (index < state.queueIndex) state.queueIndex -= 1;
+    else if (removingCurrent) { state.queueIndex = Math.min(index, state.queue.length - 1); persist(); emit(); playAt(state.queueIndex); return; }
+    persist(); emit();
+  }
+
+  return {
+    state, audio, init, bind, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    currentTrack, isFavorite, keyOf,
+    togglePlay, pause, next, prev, seek, setVolume, toggleMute, cycleMode, setQuality,
+    search, cancelSearch, setKeyword, setProvider, setView,
+    toggleFavorite, clearHistory, importSource, activateSource, removeSource, openImport,
+    toggleLyrics, toggleQueue, removeFromQueue, playList, playAt, toast,
+  };
+}

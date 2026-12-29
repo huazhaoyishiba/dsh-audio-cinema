@@ -1,0 +1,5 @@
+- insert:
+    - id: audio-cinema
+      name: dsh-audio-cinema
+      config:
+        requestTimeoutMs: 15000
