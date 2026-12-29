@@ -436,6 +436,100 @@ export function createFilmEngine({
     };
   }
 
+  /** 分类浏览用：优先指定/当前站点，否则取第一个启用且受支持的站点。 */
+  function browseSiteFor(current, siteId) {
+    const wanted = siteId || current.settings?.currentSiteId;
+    let site = wanted ? current.sources.find((entry) => entry.id === wanted) : null;
+    if (!site) site = current.sources.find((entry) => entry.isActive && ADAPTERS.has(entry.type)) || null;
+    if (!site) throw new Error('还没有可用的站点源，请先添加支持 T0 XML 或 T1 JSON 的站点');
+    if (!ADAPTERS.has(site.type)) throw new Error(`该站点类型（${typeLabel(site.type)}）暂不支持分类浏览`);
+    if (!site.isActive) throw new Error(`站点「${site.name}」已停用，请先在「站点源」里启用`);
+    return site;
+  }
+
+  /** 与 zyfun 的 formatCategories 一致：站点配置里的 categories 是「要排除的分类名」列表（逗号分隔，[] 内逗号不拆）。 */
+  function parseCategoryExcludes(text) {
+    const result = [];
+    let buffer = '';
+    let depth = 0;
+    for (const ch of String(text ?? '')) {
+      if (ch === '[') {
+        depth += 1;
+        if (depth === 1) { if (buffer.trim()) result.push(buffer.trim()); buffer = ''; continue; }
+      }
+      if (ch === ']') {
+        depth -= 1;
+        if (depth === 0) { if (buffer.trim()) result.push(buffer.trim()); buffer = ''; continue; }
+      }
+      if (depth === 0 && (ch === ',' || ch === '，')) {
+        if (buffer.trim()) result.push(buffer.trim());
+        buffer = '';
+        continue;
+      }
+      buffer += ch;
+    }
+    if (buffer.trim()) result.push(buffer.trim());
+    return [...new Set(result)];
+  }
+
+  /** 影视首页：当前站点取分类 + 第一页最近更新；当前站点不可用时自动尝试其它启用站点。 */
+  async function home() {
+    const current = await ready();
+    const ordered = [];
+    const wanted = current.settings?.currentSiteId;
+    if (wanted) {
+      const first = current.sources.find((entry) => entry.id === wanted && entry.isActive && ADAPTERS.has(entry.type));
+      if (first) ordered.push(first);
+    }
+    for (const entry of current.sources) {
+      if (entry.isActive && ADAPTERS.has(entry.type) && !ordered.includes(entry)) ordered.push(entry);
+    }
+    if (!ordered.length) throw new Error('还没有可用的站点源，请先添加支持 T0 XML 或 T1 JSON 的站点');
+    let lastError = null;
+    for (const site of ordered.slice(0, 3)) {
+      try {
+        const adapter = ADAPTERS.get(site.type).module;
+        const [categories, firstPage] = await Promise.all([
+          adapter.listCategories(site, adapterOptions(12000)).catch(() => []),
+          adapter.browseSite(site, { page: 1 }, adapterOptions(15000)),
+        ]);
+        const excludes = new Set(parseCategoryExcludes(site.categories || ''));
+        const seenIds = new Set();
+        const cats = [];
+        for (const entry of (Array.isArray(categories) ? categories : [])) {
+          if (!entry || entry.id === undefined || entry.id === '' || !entry.name) continue;
+          const id = String(entry.id);
+          if (excludes.has(String(entry.name).trim()) || seenIds.has(id)) continue;
+          seenIds.add(id);
+          cats.push(entry);
+          if (cats.length >= 80) break;
+        }
+        return {
+          siteId: site.id, siteName: site.name, adapter: typeLabel(site.type),
+          categories: cats,
+          page: firstPage.page ?? 1, hasMore: !!firstPage.hasMore,
+          total: firstPage.total ?? firstPage.items.length, items: Array.isArray(firstPage.items) ? firstPage.items : [],
+        };
+      } catch (error) { lastError = error; }
+    }
+    throw lastError || new Error('影视首页数据加载失败');
+  }
+
+  /** 影视分类浏览 / 分页：指定站点 + 分类 + 页码取列表。 */
+  async function browse(input = {}) {
+    const current = await ready();
+    const site = browseSiteFor(current, input.siteId);
+    const adapter = ADAPTERS.get(site.type).module;
+    const page = Math.max(1, Number(input.page) || 1);
+    const categoryId = typeof input.categoryId === 'string' ? input.categoryId.trim().slice(0, 64) : '';
+    const result = await adapter.browseSite(site, { categoryId, page }, adapterOptions(15000));
+    return {
+      siteId: site.id, siteName: site.name, adapter: typeLabel(site.type), categoryId,
+      page: result.page ?? page, hasMore: !!result.hasMore,
+      total: result.total ?? result.items.length, items: Array.isArray(result.items) ? result.items : [],
+    };
+  }
+
   // ── 播放会话与同源代理 ─────────────────────────────────────
 
   async function fetchMedia(url, { headers = {}, range, signal, timeoutMs: mediaTimeout = 20000 } = {}) {
@@ -459,28 +553,72 @@ export function createFilmEngine({
     }
   }
 
-  async function detectKind(url) {
+  /** 从播放页 HTML/JSON 文本里找可播放的媒体地址：m3u8 优先，其次常见直链扩展名。 */
+  function sniffMediaCandidates(text, baseUrl) {
+    const source = String(text ?? '')
+      .replace(/\\u002[fF]/g, '/')
+      .replace(/\\\//g, '/')
+      .replace(/&amp;/g, '&');
+    const candidates = [];
+    const add = (raw) => {
+      const candidate = String(raw ?? '').trim().replace(/[),;}]+$/, '');
+      if (!candidate) return;
+      let absolute;
+      try { absolute = new URL(candidate, baseUrl).toString(); } catch { return; }
+      if (!/^https?:\/\//i.test(absolute) || candidates.includes(absolute)) return;
+      candidates.push(absolute);
+    };
+    for (const match of source.matchAll(/https?:\/\/[^\s"'<>\\]+/gi)) {
+      if (/\.m3u8(?:\?|$)/i.test(match[0])) add(match[0]);
+    }
+    for (const match of source.matchAll(/["']([^"'\s<>\\]+\.m3u8(?:\?[^"'\s<>\\]*)?)["']/gi)) add(match[1]);
+    for (const match of source.matchAll(/https?:\/\/[^\s"'<>\\]+/gi)) {
+      if (/\.(mp4|m4v|webm|mov)(?:\?|$)/i.test(match[0])) add(match[0]);
+    }
+    return candidates;
+  }
+
+  async function detectMedia(url) {
     let path = '';
     try { path = new URL(url).pathname.toLowerCase(); } catch { throw new Error('视频地址格式无效'); }
-    if (path.includes('.m3u8')) return 'hls';
-    if (/\.(mp4|m4v|webm|mkv|mov|ts|flv|avi|ogv|mp3|m4a|aac)$/.test(path)) return 'direct';
+    if (path.includes('.m3u8')) return { url, kind: 'hls' };
+    if (/\.(mp4|m4v|webm|mkv|mov|ts|flv|avi|ogv|mp3|m4a|aac)$/.test(path)) return { url, kind: 'direct' };
     let response;
     try {
-      response = await fetchMedia(url, { headers: { Range: 'bytes=0-511' }, timeoutMs: Math.min(timeoutMs, 8000) });
+      response = await fetchMedia(url, { headers: { Range: 'bytes=0-1023' }, timeoutMs: Math.min(timeoutMs, 8000) });
     } catch (error) {
       throw new Error(`无法访问视频地址：${error.message}`);
     }
     try {
       if (!response.ok) throw new Error(`视频地址返回 HTTP ${response.status}`);
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      let finalUrl = url;
+      try { finalUrl = response.url || url; } catch { /* 保持入参地址 */ }
       let finalPath = '';
-      try { finalPath = new URL(response.url || url).pathname.toLowerCase(); } catch { /* 保持空 */ }
-      if (contentType.includes('mpegurl') || finalPath.endsWith('.m3u8')) return 'hls';
-      // 返回网页 / JSON 说明这不是媒体直链，而是需要播放解析器嗅探的页面；不要把它当视频喂给播放器。
-      if (contentType.includes('text/html') || contentType.includes('application/json')) {
+      try { finalPath = new URL(finalUrl).pathname.toLowerCase(); } catch { /* 保持空 */ }
+      if (contentType.includes('mpegurl') || finalPath.endsWith('.m3u8')) return { url: finalUrl, kind: 'hls' };
+      // 返回网页 / JSON 说明这不是媒体直链：不少站点的「yun」线路给的是播放页，页面里内嵌了 index.m3u8。
+      // 先在页面里嗅探候选地址并校验播放列表真的可用；找不到再明确报暂不支持，绝不把 HTML 当视频喂给播放器。
+      if (contentType.includes('text/html') || contentType.includes('application/xhtml') || contentType.includes('application/json')) {
+        let text = '';
+        try { text = await response.text(); } catch { /* 读不到正文按无候选处理 */ }
+        if (text.length > 512 * 1024) text = text.slice(0, 512 * 1024);
+        for (const candidate of sniffMediaCandidates(text, finalUrl)) {
+          if (/\.m3u8(?:\?|$)/i.test(candidate)) {
+            let playlist;
+            try { playlist = await fetchMedia(candidate, { timeoutMs: Math.min(timeoutMs, 8000) }); }
+            catch { continue; }
+            if (!playlist.ok) { await playlist.body?.cancel().catch(() => {}); continue; }
+            let body = '';
+            try { body = await playlist.text(); } catch { /* 视为不可用候选 */ }
+            if (body.includes('#EXTM3U')) return { url: candidate, kind: 'hls' };
+            continue;
+          }
+          return { url: candidate, kind: 'direct' };
+        }
         throw new Error('该线路返回的是网页而非视频流，需要播放解析器嗅探，当前暂不支持；请换用直链或 HLS 线路');
       }
-      return 'direct';
+      return { url: finalUrl, kind: 'direct' };
     } finally {
       await response.body?.cancel().catch(() => {});
     }
@@ -550,8 +688,8 @@ export function createFilmEngine({
     if (!line) throw new Error('播放线路不存在，请重新选择剧集');
     const episode = line.episodes[input.episodeIndex];
     if (!episode) throw new Error('该集不存在，请重新选择剧集');
-    const mediaUrl = await resolveEpisodeUrl(site, episode.url);
-    const kind = await detectKind(mediaUrl);
+    const sourceUrl = await resolveEpisodeUrl(site, episode.url);
+    const { url: mediaUrl, kind } = await detectMedia(sourceUrl);
     pruneSessions();
     const id = randomBytes(24).toString('base64url');
     sessions.set(id, {
@@ -648,7 +786,7 @@ export function createFilmEngine({
   return {
     async ensure() { await ready(); },
     async state() { return snapshot(await ready()); },
-    dispatch, search, detail, play, serve,
+    dispatch, search, detail, home, browse, play, serve,
     sessionCount: () => sessions.size,
   };
 }

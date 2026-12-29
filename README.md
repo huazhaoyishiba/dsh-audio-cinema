@@ -1,6 +1,6 @@
 # 音影院（dsh-audio-cinema）
 
-DeepSeek Harness 的原生音乐 + 影视插件。一个包、一个入口：安装后左侧边栏出现「音影院」，点进去顶部可切换两个模块——**音乐**（落雪音乐桌面端风格的绿白界面）和**影视**（zyfun 风格的多站点聚合，暗色影院界面）。不需要注册账号，不依赖官方音乐平台登录，所有收藏、历史、音源/站点配置都只保存在本机。
+DeepSeek Harness 的原生音乐 + 影视插件。一个包、一个入口：安装后左侧边栏出现「音影院」，点进去顶部可切换两个模块——**音乐**（兼容落雪音乐自定义源）和**影视**（兼容 zyfun 站点配置，支持多站点聚合）。不需要注册账号，不依赖官方音乐平台登录，所有收藏、历史、音源/站点配置都只保存在本机。
 
 - 音乐：不再内置任何音源；首次使用请先导入自己的音源。支持两种自定义音源——**落雪音乐自定义源脚本（`.js`，在线地址 / 粘贴 / 选文件，兼容 `lx.send(inited)`、`lx.on('request')`、`lx.request`、`lx.utils`）** 和音影院声明式 JSON 配置；带搜索分页（LX 音源走插件内建的酷我 / 酷狗 / QQ / 网易云 / 咪咕曲库搜索）、播放队列、音质切换、歌词、封面、收藏/历史与流代理。切到工作区或其他面板时会继续后台播放，回到音影院后队列与进度保持不变；离开插件时右下角会显示“回到音影院”悬浮返回组件（可在设置中开关，见下）。
 - 影视：支持导入 **zyfun 完整备份（`tbl_site`）** 或 zyfun 风格的站点配置（配置文件地址 / 粘贴 / 选文件，也可直接填一个苹果 CMS 接口地址），当前实现 **T0 XML** 与 **T1 JSON** 两类适配器，请求参数（T1 `ac=detail`、T0 `ac=list` 搜索等）与 zyfun 的适配器对齐，并兼容其 `playUrl`（`json:` 接口解析 / 地址拼接）；带站点搜索、详情、多线路/剧集选择、直链与 HLS 播放、续看进度、收藏/历史。
@@ -8,13 +8,15 @@ DeepSeek Harness 的原生音乐 + 影视插件。一个包、一个入口：安
 
 ## 界面
 
+两个模块共用浅绿背景、白色内容区和顶部菜单。左侧切换「音乐」与「影视」，中间搜索，右侧进入「收藏」「历史」「音源 / 站点」和「设置」。再次点击当前菜单项或已选中的模块可返回搜索。窄窗口会将搜索框移至第二行。
+
 | 音乐 | 影视 |
 | --- | --- |
-| 左侧窄主导航（搜索 / 收藏 / 历史 / 音源 / 影视切换）+ 顶部搜索工具栏（搜索框、音源选择、搜索）+ 白色内容卡片 + 底部播放条（上一首/播放/下一首、进度、音量、歌词、播放队列） | 顶部工具栏（搜索框、当前站点、搜索）+ 左侧导航（影视 / 收藏 / 历史 / 站点）+ 海报流结果卡片 + 详情页线路与剧集选择 + 原生 `<video>` 播放舞台 |
+| 搜索框内可选平台，列表按歌曲、歌手、专辑、时长分列。底部播放条提供切歌、进度、音量、歌词和队列。 | 搜索框内可选当前站点或全部站点。点击海报进入详情，选择线路和剧集。视频画布保留黑底。 |
 
-音乐与影视的侧栏底部共用「设置」入口，在内容区左下角打开同一块浮层面板：音乐音质、工作区悬浮返回开关、当前音源与「导入音源 / 管理音源」都收在这里。面板随音乐/影视切换明暗主题，支持 `Esc`、点击遮罩关闭与键盘焦点循环；播放条、歌词、队列以及搜索平台的切换仍留在原位。
+右上角「设置」可以调整音乐音质和工作区悬浮返回开关，也可导入或管理音源。支持按 Esc 或点击遮罩关闭，使用 Tab 在面板内循环移动焦点。
 
-音乐界面是参考落雪音乐桌面端布局**独立实现**的样式（绿白主题、圆角白卡片、窄侧栏与底部播放条），图标为自绘 SVG。落雪音乐桌面端（lx-music-desktop）的许可为 **Apache-2.0**：插件只移植了其五个平台的曲库搜索请求/解析规则（`src/music/lx-sdk.mjs`、`src/music/lx-runtime.mjs` 中的协议语义）并保留出处声明，未拷贝界面源码。zyfun 的许可为 **AGPL-3.0**：插件没有复制其源码，只按它公开的数据格式与接口行为做了独立兼容实现（`src/film/`）。
+音乐界面是参考落雪音乐桌面端布局**独立实现**的样式（绿白主题、圆角白卡片、顶部菜单与底部播放条），图标为自绘 SVG。落雪音乐桌面端（lx-music-desktop）的许可为 **Apache-2.0**：插件移植了其五个平台的曲库搜索请求/解析规则，并参考了同曲匹配与换源流程（`src/music/lx-sdk.mjs`、`src/music/lx-runtime.mjs` 中的协议语义）并保留出处声明，未拷贝界面源码。zyfun 的许可为 **AGPL-3.0**：插件没有复制其源码，只按它公开的数据格式与接口行为做了独立兼容实现（`src/film/`）。
 
 **宿主外壳配色**：进入音影院后，DSH 原生左侧栏与窗口顶部标题栏条会跟随音影院的绿白主题（面板挂载时给 `body` 加 `audio-cinema-host-theme`，用 `!important` 覆盖被主题层写在 `body` 行内样式上的 `--dsw-specific-sidebar-fill`、`--dsw-alias-interactive-bg-hover` 等 token；宿主为暗色主题时改用深绿变体）。切回会话或其他面板时组件卸载、类被移除，外壳恢复宿主原主题。
 
@@ -23,6 +25,7 @@ DeepSeek Harness 的原生音乐 + 影视插件。一个包、一个入口：安
 ```
 浏览器侧（lib/client.js，单文件 bundle，挂载到 DSH main 面板）
    ├─ 入口壳：client.cjs（插件作用域内的共享播放器 + 面板级 React 根组件 CinemaPanel；切面板不销毁播放器）
+   ├─ 共用控件：controls.mjs（顶部菜单、搜索和导入表单）
    ├─ 音乐 UI：ui.mjs（React 组件，订阅 player.mjs 的外部 store）
    ├─ 影视 UI：film-ui.mjs（React 组件，ref 挂载常驻 <video>，内联 hls.js）
    └─ 播放控制：player.mjs（<audio>、队列、解析、歌词；保持框架无关，实例由插件入口持有）
@@ -56,11 +59,13 @@ src/
   music/
     lx-runtime.mjs      LX 脚本元数据、能力归一、Worker 生命周期与出站请求
     lx-worker.mjs       在 Worker + vm 里运行脚本、模拟落雪 lx 接口
+    lx-playback.mjs     同曲匹配、平台切换、播放地址内存缓存
     lx-sdk.mjs          移植自 LX Music 的 kw/kg/tx/wy/mg 五平台曲库搜索
   source-schema.mjs     audiocinema-source 校验与归一化
   template.mjs          {{路径}} 模板与取值
   upstream.mjs          出站请求（超时/大小上限/错误语义）
   player.mjs            浏览器音乐播放控制器（<audio>、队列、歌词解析）
+  controls.mjs          音乐和影视共用的顶部菜单与导入表单
   ui.mjs                音乐界面（React，落雪风格）
   film-ui.mjs           影视界面（React，zyfun 风格，沿用 af-* 类名）
   cinema.css            音乐主题、宿主主题与影视挂载容器样式
@@ -96,10 +101,10 @@ scripts/link-dsh.mjs   本地开发时把 peerDependencies 软链到本机 DSH r
 ### 音乐
 
 1. 点击左侧「音影院」。首次使用没有内置音源，空态页会引导先导入音源；导入并启用后，在搜索框输入歌名、歌手或专辑回车，或点热门词搜索。
-2. 点结果行即播放；底部播放条可暂停/切歌/拖动进度/调音量，右侧按钮打开歌词与播放队列。
-3. 心形按钮收藏，「收藏」「历史」页可回放；在侧栏底部「设置」里切换音乐音质（取决于当前音源支持的档位）。
-4. 在「设置」里点「导入音源」，或打开左侧「音源」页：
-   - **落雪音乐自定义源（`.js`）**：在地址栏填脚本的在线地址（例如 `https://raw.githubusercontent.com/tfappstore/lx-music-source/main/qingliang/latest.js`；该地址为第三方维护，2026-12-29 实测可搜索并解析酷我/QQ 音频，后续是否可用取决于维护者与上游）点「从地址导入」；或「选择 JSON / JS 文件」选本地脚本；或粘贴脚本全文点「导入内容」。导入后音源卡片有「LX 脚本」徽标，搜索栏右侧出现脚本声明的平台下拉。落雪分享链接 `["url", {...}]` 不被当作配置，请只填其中的 URL。详见 [docs/music-sources.md](docs/music-sources.md)。
+2. 点结果行播放。落雪脚本解析失败时，插件会在该脚本支持的其他平台搜索同一首歌，成功后在播放条标明实际平台。底部播放条可暂停、切歌、拖动进度和调节音量，右侧按钮打开歌词与播放队列。
+3. 心形按钮收藏，「收藏」「历史」页可回放；在右上角「设置」里切换音乐音质（取决于当前音源支持的档位）。
+4. 在「设置」里点「导入音源」，或打开右上角「音源」页。可通过「本地文件」「在线地址」或「粘贴内容」导入，支持拖放文件。
+   - **落雪音乐自定义源（`.js`）**：在地址栏填脚本的在线地址（例如 `https://raw.githubusercontent.com/tfappstore/lx-music-source/main/qingliang/latest.js`；该地址为第三方维护，2026-12-29 实测可搜索并解析酷我/QQ 音频，后续是否可用取决于维护者与上游），也可选择本地脚本或粘贴脚本全文。确认后点「导入音源」。导入后音源卡片有「LX 脚本」徽标，搜索栏右侧出现脚本声明的平台下拉。落雪分享链接 `["url", {...}]` 不被当作配置，请只填其中的 URL。详见 [docs/music-sources.md](docs/music-sources.md)。
    - **声明式配置（`audiocinema-source` JSON）**：填配置文件地址或粘贴/选择 JSON；示例见 `examples/music-source.example.json`（GET）、`examples/music-source-post.example.json`（POST），一次最多导入 20 个。
    - 地址由宿主代为拉取，不受浏览器 CORS 限制。导入成功后可在音源列表里切换当前音源或移除。
 5. 播放音乐时可切到工作区或其他面板，音乐在后台继续播放；回到「音影院」后播放条、歌词、队列和进度都保持原样，可继续暂停/切歌。切到「影视」仍按原设计暂停音乐。
@@ -107,14 +112,14 @@ scripts/link-dsh.mjs   本地开发时把 peerDependencies 软链到本机 DSH r
 
 ### 影视
 
-1. 顶部或侧栏切到「影视」。首次没有站点源时按引导去「站点」页导入。
+1. 在顶部切到「影视」。首次使用可直接导入站点，之后从右上角「站点」进入管理页。
 2. 「站点」页：填 zyfun 站点 JSON 或完整备份的配置文件地址，或直接填一个站点接口地址（自动按 T1 JSON 导入），或粘贴/选择 JSON 内容——zyfun 导出的完整备份（顶层 `tbl_site` 数组）可直接粘贴或选文件。示例见 `examples/film-sites.example.json`。T3/T4 等需要脚本解析器的类型会被保留但停用并标明原因。
-3. 切回「搜索」，输入片名搜索当前站点；点卡片进详情，先选线路再选剧集播放。直链走原生播放；HLS 由 hls.js 播放，宿主代拿列表与分片。
+3. 在顶部搜索框输入片名搜索当前站点；点卡片进详情，先选线路再选剧集播放。直链走原生播放；HLS 由 hls.js 播放，宿主代拿列表与分片。
 4. 播放中可点左上角返回键回到详情/列表并保留进度，之后从「历史」里「继续观看」；详情页心形收藏。
 
 ## 版本管理
 
-- 版本号采用 `x.y.z`，从 **0.3.1** 起步，当前版本以 `package.json` / `VERSION` 为准；显示在音乐/影视侧栏品牌下方，并写入 `package.json`、`VERSION`、`CHANGELOG.md` 顶部。
+- 版本号采用 `x.y.z`，从 **0.3.1** 起步，当前版本以 `package.json` / `VERSION` 为准；显示在「设置」面板底部，并写入 `package.json`、`VERSION`、`CHANGELOG.md` 顶部。
 - **每次更新都必须递增版本号**：常规更新执行 `npm run version:patch`（从 `0.3.1` 起依次为 `0.3.2 → 0.3.3…`）；较大的功能更新用 `npm run version:minor`，破坏性变更用 `npm run version:major`。
 - 可以带更新说明：`npm run version:patch -- --note "修复影视搜索分页"`；脚本会自动同步三个版本文件并在 `CHANGELOG.md` 顶部新增一条记录。
 - 需要递增并立即重建客户端时用 `npm run release:patch`（同样提供 `release:minor` / `release:major`）。`npm run build`、`npm run version:check`、`npm test` 都会校验版本文件是否一致，不一致会直接报错。
@@ -134,7 +139,7 @@ npm run test:live -- --source <URL|本地.js>  # 可选：真实音源导入→�
 node scripts/host-smoke.mjs   # Host 冒烟测试（需本机 DSH runtime 可解析）
 ```
 
-- 改 `src/client.cjs`、`ui.mjs`、`film-ui.mjs`、`cinema.css` 等前端文件后执行 `npm run build`；DSH 开发时客户端 bundle 热更新需宿主端在跑同一份构建监听（或重启）。
+- 改 `src/client.cjs`、`controls.mjs`、`ui.mjs`、`film-ui.mjs`、`cinema.css` 等前端文件后执行 `npm run build`；DSH 开发时客户端 bundle 热更新需宿主端在跑同一份构建监听（或重启）。
 - `scripts/link-dsh.mjs` 只用于在源码仓库里 local link DSH runtime（已链接的 peerDependencies 会被写入 `node_modules`，不要提交或打进发布包）。
 - `test:live` 不访问插件正式存储、不把测试源写进内置列表；至少读取到一段带有效音频头的流才算通过。支持多个 `--source`、`--providers kw,tx`、`--tracks 2`、`--json`，详见 `npm run test:live -- --help`。第三方脚本失效时它会给出平台级失败原因，不会要求所有平台都成功。
 - 端到端（可选）：仓库外的 `.test-results/e2e.mjs`、`.test-results/e2e-film.mjs` 用 Playwright 驱动独立测试 profile 验证音乐/影视全链路（含真实上游与本地 fixture），它们依赖测试环境的 profile 与端口，不作为交付产物。

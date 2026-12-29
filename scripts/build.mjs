@@ -9,8 +9,8 @@ import { checkVersion } from './version.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = (path) => readFile(resolve(root, path), 'utf8');
 const version = await checkVersion();
-const [protocol, player, ui, filmUi, css, filmCss, hlsRaw, client] = await Promise.all(
-  ['src/protocol.mjs', 'src/player.mjs', 'src/ui.mjs', 'src/film-ui.mjs', 'src/cinema.css', 'src/film.css', 'vendor/hls.min.js', 'src/client.cjs'].map(read),
+const [protocol, player, controls, ui, filmUi, css, filmCss, hlsRaw, client] = await Promise.all(
+  ['src/protocol.mjs', 'src/player.mjs', 'src/controls.mjs', 'src/ui.mjs', 'src/film-ui.mjs', 'src/cinema.css', 'src/film.css', 'vendor/hls.min.js', 'src/client.cjs'].map(read),
 );
 const hls = hlsRaw.replace(/\/\/# sourceMappingURL=.*$/m, '').trim();
 function moduleBody(source, names, params = []) {
@@ -19,7 +19,7 @@ function moduleBody(source, names, params = []) {
   const args = params.join(',');
   return `(${binding} {\n${source.replace(/^export /gm, '')}\nreturn {${names.join(',')}};\n})(${args})`;
 }
-const output = `// Generated from src/ by npm run build.\nwindow.__ModuleLoader__.load({id:'dsh-audio-cinema',factory(require){\nconst module={exports:{}};\nconst PluginVersion=${JSON.stringify(version)};\nconst React=require('react');\nconst Protocol=${moduleBody(protocol, ['PACKAGE_ID', 'INVOCATIONS'])};\nconst Player=${moduleBody(player, ['createPlayer', 'parseLrc'])};\nconst HlsLibrary=(()=>{const module={exports:{}};const exports=module.exports;${hls}\nreturn module.exports;})();\nconst FilmUI=${moduleBody(filmUi, ['FilmApp'], ['React'])};\nconst UI=${moduleBody(ui, ['CinemaApp'], ['React'])};\nconst CINEMA_CSS=${JSON.stringify(css)};\nconst FILM_CSS=${JSON.stringify(filmCss)};\n${client}\nreturn module.exports;\n}});\n`;
+const output = `// Generated from src/ by npm run build.\nwindow.__ModuleLoader__.load({id:'dsh-audio-cinema',factory(require){\nconst module={exports:{}};\nconst PluginVersion=${JSON.stringify(version)};\nconst React=require('react');\nconst Protocol=${moduleBody(protocol, ['PACKAGE_ID', 'INVOCATIONS'])};\nconst Player=${moduleBody(player, ['createPlayer', 'parseLrc'])};\nconst HlsLibrary=(()=>{const module={exports:{}};const exports=module.exports;${hls}\nreturn module.exports;})();\nconst Controls=${moduleBody(controls, ['Toolbar', 'SourceImport', 'Select'], ['React'])};\nconst FilmUI=${moduleBody(filmUi, ['FilmApp'], ['React', 'Controls'])};\nconst UI=${moduleBody(ui, ['CinemaApp'], ['React', 'Controls'])};\nconst CINEMA_CSS=${JSON.stringify(css)};\nconst FILM_CSS=${JSON.stringify(filmCss)};\n${client}\nreturn module.exports;\n}});\n`;
 new Script(output, { filename: 'client.js' });
 await mkdir(resolve(root, 'lib'), { recursive: true });
 await writeFile(resolve(root, 'lib/client.js'), output);

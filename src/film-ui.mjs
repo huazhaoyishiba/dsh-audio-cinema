@@ -21,6 +21,15 @@ const AF_ICONS = {
   refresh: '<path d="M20 11a8 8 0 0 0-14.9-3"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 3"/><path d="M20 20v-4h-4"/>',
   play: '<path fill="currentColor" stroke="none" d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z"/>',
   stop: '<rect fill="currentColor" stroke="none" x="6.5" y="6.5" width="11" height="11" rx="2"/>',
+  pause: '<rect fill="currentColor" stroke="none" x="6.5" y="5.5" width="4" height="13" rx="1.2"/><rect fill="currentColor" stroke="none" x="13.5" y="5.5" width="4" height="13" rx="1.2"/>',
+  prev: '<path d="M6 6v12"/><path fill="currentColor" stroke="none" d="M18 6.5v11L9.5 12 18 6.5z"/>',
+  next: '<path d="M18 6v12"/><path fill="currentColor" stroke="none" d="M6 6.5v11L14.5 12 6 6.5z"/>',
+  rewind: '<path fill="currentColor" stroke="none" d="M11.5 6.5v11L4 12l7.5-5.5z"/><path fill="currentColor" stroke="none" d="M20 6.5v11L12.5 12 20 6.5z"/>',
+  forward: '<path fill="currentColor" stroke="none" d="M12.5 6.5v11L20 12l-7.5-5.5z"/><path fill="currentColor" stroke="none" d="M4 6.5v11L11.5 12 4 6.5z"/>',
+  volume: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/>',
+  mute: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+  fullscreen: '<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>',
+  exitFullscreen: '<path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/>',
   star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9L12 3.5z"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   server: '<rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01"/><path d="M7 16.5h.01"/>',
@@ -29,15 +38,7 @@ const AF_ICONS = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
 };
 
-const AF_VIEW_META = {
-  search: ['影视搜索', '在线搜索影片，挑选线路与剧集播放'],
-  favorites: ['我的收藏', '收藏的影片都在这里'],
-  history: ['观看历史', '接着上次的进度继续看'],
-  sources: ['站点源', '导入接口地址或配置，管理用于搜索的站点'],
-  detail: ['影片详情', '选择线路与剧集开始播放'],
-};
-
-const HOT_FILM_WORDS = ['电影', '电视剧', '动漫', '综艺', '纪录片'];
+const SEARCH_SCOPES = [{ id: 'site', name: '当前站点' }, { id: 'all', name: '全部启用站点' }];
 const EMPTY_SNAPSHOT = { sources: [], history: [], favorites: [], settings: { scope: 'site', currentSiteId: null }, limits: {} };
 
 function AfIcon({ name, size = 18 }) {
@@ -84,9 +85,8 @@ function StateBlock({ kind = 'loading', text }) {
 }
 
 /** actions: [{ label, icon, cls, onClick }] */
-function EmptyState({ icon, title, text, actions = [] }) {
+function EmptyState({ title, text, actions = [] }) {
   return h('div', { className: 'af-state' },
-    h('div', { className: 'af-state-icon' }, h(AfIcon, { name: icon, size: 30 })),
     h('div', { className: 'af-state-title' }, title),
     text ? h('div', { className: 'af-state-text' }, text) : null,
     actions.length ? h('div', { className: 'af-state-actions' }, actions.map((item, index) => h('button', {
@@ -105,11 +105,164 @@ function ErrorState({ title, message, actions = [] }) {
 }
 
 /** 影视界面根组件。rpc 为宿主远程调用，Hls 为内联的 hls.js 构造器。 */
+/** 首页/分类网格里的影片卡片；memo 化，追加下一页时已有卡片不重渲染（避免图片和文字闪动）。 */
+const FilmCard = React.memo(function FilmCard({ item, onOpen }) {
+  return h('button', {
+    type: 'button', className: 'af-card', title: item.name,
+    onClick: () => onOpen && onOpen(item),
+  },
+  h(Poster, { url: item.poster, extra: item.remarks ? 'has-remarks' : '' }),
+  item.remarks ? h('span', { className: 'af-remarks' }, item.remarks) : null,
+  h('span', { className: 'af-card-title' }, item.name),
+  h('span', { className: 'af-card-meta' }, [item.year, item.category].filter(Boolean).join(' · ') || '影片'));
+});
+
+/** 影视底部哨兵：滚动到接近底部时自动加载下一页，加载完若仍在可视区会继续补足。 */
+function ScrollMore({ hasMore, loading, itemCount, onLoad }) {
+  const sentinelRef = React.useRef(null);
+  const liveRef = React.useRef({ hasMore, loading, onLoad });
+  liveRef.current = { hasMore, loading, onLoad };
+  React.useEffect(() => {
+    if (!hasMore) return undefined;
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return undefined;
+    const root = (typeof sentinel.closest === 'function' && sentinel.closest('.af-view')) || null;
+    const check = () => {
+      const live = liveRef.current;
+      if (!live.hasMore || live.loading) return;
+      let rect;
+      try { rect = sentinel.getBoundingClientRect(); } catch { return; }
+      const bottom = root ? root.getBoundingClientRect().bottom : window.innerHeight;
+      if (rect.top <= bottom + 220) {
+        try { live.onLoad && live.onLoad(); } catch { /* 忽略单次加载异常 */ }
+      }
+    };
+    const scroller = root || window;
+    scroller.addEventListener('scroll', check, { passive: true });
+    window.addEventListener('resize', check);
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(check) : 0;
+    return () => {
+      scroller.removeEventListener('scroll', check);
+      window.removeEventListener('resize', check);
+      if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+    };
+  }, [hasMore, loading, itemCount]);
+  if (!hasMore) return null;
+  return h('div', { className: 'af-more-auto', ref: sentinelRef, 'aria-live': 'polite' },
+    loading
+      ? h('span', { className: 'af-more-loading' }, h('span', { className: 'af-spinner' }), h('span', null, '正在加载更多…'))
+      : h('span', { className: 'af-more-hint' }, '继续向下滚动加载更多'));
+}
+
+/** 影视首页：当前站点的分类 + 最近更新，点卡片直接进详情；加载失败时可重试。 */
+function FilmHome({ rpc, onOpen }) {
+  const [home, setHome] = React.useState({ loading: true, error: '', siteId: '', siteName: '', categories: [], items: [], page: 1, hasMore: false, total: 0, categoryId: '', categoryName: '', parentId: '' });
+  const [busyMore, setBusyMore] = React.useState(false);
+  const seqRef = React.useRef(0);
+  const busyRef = React.useRef(false);
+  React.useEffect(() => {
+    let alive = true;
+    const seq = ++seqRef.current;
+    if (!rpc || typeof rpc.filmHome !== 'function') { setHome((prev) => ({ ...prev, loading: false })); return undefined; }
+    Promise.resolve().then(() => rpc.filmHome()).then((result) => {
+      if (!alive || seq !== seqRef.current) return;
+      const items = Array.isArray(result?.items) ? result.items : [];
+      setHome({
+        loading: false, error: '', siteId: result?.siteId || '', siteName: result?.siteName || '',
+        categories: Array.isArray(result?.categories) ? result.categories : [], items,
+        page: Number(result?.page) || 1, hasMore: result?.hasMore === true,
+        total: Number(result?.total) || items.length, categoryId: '', categoryName: '', parentId: '',
+      });
+    }).catch((error) => {
+      if (!alive || seq !== seqRef.current) return;
+      setHome((prev) => ({ ...prev, loading: false, error: (error && error.message) || '加载失败' }));
+    });
+    return () => { alive = false; };
+  }, [rpc]);
+
+  const handleOpen = React.useCallback((item) => {
+    if (onOpen && item) onOpen(home.siteId, item.id);
+  }, [onOpen, home.siteId]);
+
+  const browse = (opts = {}) => {
+    if (!home.siteId || !rpc || typeof rpc.filmBrowse !== 'function') return;
+    const page = opts.page ?? 1;
+    const append = !!opts.append;
+    if (append && busyRef.current) return;
+    const seq = ++seqRef.current;
+    const categoryId = opts.categoryId ?? home.categoryId;
+    const categoryName = opts.categoryName ?? home.categoryName;
+    const parentId = opts.parentId ?? home.parentId;
+    if (append) { busyRef.current = true; setBusyMore(true); }
+    else {
+      busyRef.current = false;
+      setBusyMore(false);
+      setHome((prev) => ({ ...prev, loading: true, error: '', items: [], page: 1, hasMore: false, categoryId, categoryName, parentId }));
+    }
+    Promise.resolve().then(() => rpc.filmBrowse({ siteId: home.siteId, categoryId, page })).then((result) => {
+      if (seq !== seqRef.current) return;
+      busyRef.current = false;
+      setBusyMore(false);
+      const items = Array.isArray(result?.items) ? result.items : [];
+      setHome((prev) => {
+        const merged = append ? [...prev.items, ...items.filter((item) => !prev.items.some((old) => old.id === item.id))] : items;
+        return { ...prev, loading: false, error: '', items: merged, page: Number(result?.page) || page, hasMore: result?.hasMore === true, total: Number(result?.total) || prev.total };
+      });
+    }).catch((error) => {
+      if (seq !== seqRef.current) return;
+      busyRef.current = false;
+      setBusyMore(false);
+      setHome((prev) => ({ ...prev, loading: false, error: (error && error.message) || '加载失败' }));
+    });
+  };
+
+  const topCategories = home.categories.filter((c) => !c.parent || String(c.parent) === '0');
+  const children = home.parentId ? home.categories.filter((c) => String(c.parent) === String(home.parentId)) : [];
+
+  if (home.loading) {
+    return h('div', { className: 'af-home' },
+      h('div', { className: 'af-home-state' }, h('span', { className: 'af-spinner' }), h('span', null, '正在加载影视推荐…')));
+  }
+  if (home.error && !home.items.length) {
+    return h('div', { className: 'af-home' },
+      h('div', { className: 'af-home-error' }, h(AfIcon, { name: 'info', size: 15 }),
+        h('span', null, '暂时无法加载影视推荐：' + home.error),
+        h('button', { className: 'af-btn is-ghost is-sm', type: 'button', onClick: () => browse({ page: 1 }) }, '重试')));
+  }
+  if (!home.siteId) return null;
+  return h('div', { className: 'af-home' },
+    h('div', { className: 'af-home-body' },
+      topCategories.length ? h('div', { className: 'af-home-cats' },
+        h('div', { className: 'af-cat-row' },
+          h('button', {
+            type: 'button', className: `af-cat-chip${!home.parentId && !home.categoryId ? ' is-active' : ''}`,
+            onClick: () => browse({ page: 1, categoryId: '', categoryName: '', parentId: '' }),
+          }, '推荐'),
+          topCategories.map((c) => h('button', {
+            key: c.id, type: 'button', className: `af-cat-chip${String(home.parentId) === String(c.id) ? ' is-active' : ''}`,
+            onClick: () => browse({ page: 1, categoryId: String(c.id), categoryName: c.name, parentId: String(c.id) }),
+          }, c.name))),
+        children.length ? h('div', { className: 'af-cat-row is-sub' }, children.map((c) => h('button', {
+          key: c.id, type: 'button', className: `af-cat-chip is-sub${String(home.categoryId) === String(c.id) ? ' is-active' : ''}`,
+          onClick: () => browse({ page: 1, categoryId: String(c.id), categoryName: c.name, parentId: home.parentId }),
+        }, c.name))) : null) : null,
+      h('div', { className: 'af-home-head' },
+        h('span', { className: 'af-home-title' }, home.categoryName ? home.categoryName : '推荐'),
+        h('span', { className: 'af-home-sub' }, `${home.siteName} · 共 ${home.total} 部`)),
+      home.items.length
+        ? h('div', { className: 'af-grid' }, home.items.map((item, index) => h(FilmCard, {
+          key: item.id ?? index, item, onOpen: handleOpen,
+        })))
+        : h('div', { className: 'af-group-empty' }, '这个分类暂时没有影片'),
+      home.error && home.items.length ? h('div', { className: 'af-home-error is-inline' }, h('span', null, '加载更多失败：' + home.error)) : null,
+      h(ScrollMore, {
+        hasMore: home.hasMore && !home.error, loading: busyMore, itemCount: home.items.length,
+        onLoad: () => browse({ page: home.page + 1, append: true }),
+      })));
+}
+
 export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = false, onOpenSettings }) {
   const HlsLib = Hls || null;
-  const onMusicClick = typeof onMusic === 'function' ? onMusic : () => {};
-  const versionLabel = `v${version || 'dev'}`;
-
   const [snapshot, setSnapshotState] = React.useState(null);
   const [fatal, setFatal] = React.useState('');
   const [loading, setLoading] = React.useState(true);
@@ -133,12 +286,18 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   const [importOpen, setImportOpen] = React.useState(false);
   const [importBusy, setImportBusy] = React.useState(false);
   const [importError, setImportError] = React.useState('');
-  const [importUrl, setImportUrl] = React.useState('');
-  const [importText, setImportText] = React.useState('');
   const [confirmRemoveId, setConfirmRemoveId] = React.useState('');
   const [confirmClearHistory, setConfirmClearHistory] = React.useState(false);
   const [busyKey, setBusyKeyState] = React.useState('');
   const [toasts, setToasts] = React.useState([]);
+  const [, bumpVideoUi] = React.useReducer((n) => n + 1, 0);
+  const [stageMenu, setStageMenuState] = React.useState('');
+  const [hlsLevel, setHlsLevelState] = React.useState(-1);
+  const [controlsShown, setControlsShown] = React.useState(true);
+  const videoWrapRef = React.useRef(null);
+  const stageMenuRef = React.useRef('');
+  const stageControlsTimerRef = React.useRef(null);
+  const stageControlRef = React.useRef({});
 
   const mountedRef = React.useRef(false);
   const snapshotRef = React.useRef(null);
@@ -163,7 +322,6 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   const confirmClearTimerRef = React.useRef(null);
   const videoRef = React.useRef(null);
   const searchInputRef = React.useRef(null);
-  const fileInputRef = React.useRef(null);
   const toastSeqRef = React.useRef(0);
   const toastTimersRef = React.useRef(new Set());
   const videoEventsRef = React.useRef({});
@@ -334,6 +492,9 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
     if (!v) return;
     connectedRef.current = true;
     lastSavedAtRef.current = -100;
+    setHlsLevelState(-1);
+    stageMenuRef.current = '';
+    setStageMenuState('');
     if (session.kind === 'hls') {
       if (HlsLib && typeof HlsLib.isSupported === 'function' && HlsLib.isSupported()) {
         try {
@@ -348,7 +509,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
             try { hls.destroy(); } catch { /* 忽略 */ }
             if (hlsRef.current === hls) hlsRef.current = null;
           });
-          hls.on(Events.MANIFEST_PARSED || 'hlsManifestParsed', () => { if (connectedRef.current) attemptPlay(); });
+          hls.on(Events.MANIFEST_PARSED || 'hlsManifestParsed', () => { if (connectedRef.current) attemptPlay(); bumpVideoUi(); });
           hls.loadSource(url);
           hls.attachMedia(v);
         } catch (error) {
@@ -564,9 +725,6 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
       if (!mountedRef.current) return;
       applySnapshot(result.state);
       setImportOpen(false);
-      setImportUrl('');
-      setImportText('');
-      if (fileInputRef.current) fileInputRef.current.value = '';
       if (result.info) toast(result.info);
     } catch (error) {
       const message = afErr(error);
@@ -575,38 +733,6 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
       importBusyRef.current = false;
       if (mountedRef.current) setImportBusy(false);
     }
-  }
-
-  function openImportForm() {
-    setView('sources');
-    setImportOpen(true);
-    setImportError('');
-  }
-
-  function submitImportUrl() {
-    const value = importUrl.trim();
-    if (!value) { setImportError('请填写配置地址或接口地址'); return; }
-    submitImport({ url: value });
-  }
-
-  function submitImportText() {
-    const value = importText.trim();
-    if (!value) { setImportError('请粘贴配置内容或接口地址'); return; }
-    submitImport({ text: value });
-  }
-
-  function onImportFile(event) {
-    const file = event.target.files && event.target.files[0];
-    if (!file) return;
-    if (file.size > 1024 * 1024) { setImportError('配置文件过大（上限 1 MB）'); return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (!mountedRef.current) return;
-      setImportText(String(reader.result ?? ''));
-      setImportError('');
-    };
-    reader.onerror = () => { if (mountedRef.current) setImportError('读取文件失败'); };
-    reader.readAsText(file);
   }
 
   async function switchSite(site) {
@@ -720,7 +846,16 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
       v.addEventListener(name, listener);
       return [name, listener];
     });
-    return () => { for (const [name, listener] of bound) v.removeEventListener(name, listener); };
+    const uiNames = ['timeupdate', 'durationchange', 'volumechange', 'play', 'pause', 'ratechange', 'progress', 'seeking', 'seeked', 'loadedmetadata', 'emptied'];
+    const uiBound = uiNames.map((name) => {
+      const listener = () => bumpVideoUi();
+      v.addEventListener(name, listener);
+      return [name, listener];
+    });
+    return () => {
+      for (const [name, listener] of bound) v.removeEventListener(name, listener);
+      for (const [name, listener] of uiBound) v.removeEventListener(name, listener);
+    };
   }, []);
 
   React.useEffect(() => {
@@ -750,12 +885,9 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   const snap = snapshot || EMPTY_SNAPSHOT;
   const currentSite = snap.sources.find((site) => site.id === (snap.settings && snap.settings.currentSiteId))
     || snap.sources.find((site) => site.isActive && site.supported) || null;
-  const navItems = [['search', '影视', 'search'], ['favorites', '收藏', 'heart'], ['history', '历史', 'history'], ['sources', '站点', 'database']];
-  const activeNav = view === 'detail' ? 'search' : view;
-  const isDetail = view === 'detail';
-  const meta = isDetail
-    ? [detail && detail.name ? detail.name : '影片详情', detail && detail.siteName ? `${detail.siteName} · ${detail.adapter || ''}` : '选择线路与剧集开始播放']
-    : (AF_VIEW_META[view] || AF_VIEW_META.search);
+  const importPane = h(Controls.SourceImport, {
+    Icon: AfIcon, film: true, busy: importBusy, error: importError, onSubmit: submitImport,
+  });
 
   function renderSearch() {
     if (searching) {
@@ -768,26 +900,15 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
       return h(ErrorState, { title: '搜索没有完成', message: searchError, actions });
     }
     if (!searchResult) {
-      const hasSite = snap.sources.some((site) => site.supported);
-      if (!hasSite) {
+      if (!snap.sources.some((site) => site.supported)) {
         return h(EmptyState, {
-          icon: 'server',
-          title: '还没有可用的站点源',
-          text: '导入苹果 CMS 风格的 T0 XML / T1 JSON 接口地址或 zyfun 站点配置后，就能在这里聚合搜索并播放影视。',
-          actions: [
-            { label: '导入站点源', icon: 'plus', onClick: openImportForm },
-            { label: '查看配置说明', icon: 'info', cls: 'is-ghost', onClick: () => setView('sources') },
-          ],
+          icon: 'server', title: '没有可用的站点', text: '请添加支持 T0 XML 或 T1 JSON 的站点。',
+          actions: [{ label: '管理站点', icon: 'server', onClick: () => setView('sources') }],
         });
       }
-      const art = '<svg viewBox="0 0 120 120" width="112" height="112" aria-hidden="true"><defs><linearGradient id="afg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#58c08d"/><stop offset="1" stop-color="#2c7c58"/></linearGradient></defs><circle cx="60" cy="60" r="52" fill="rgba(77,175,124,.10)" stroke="rgba(77,175,124,.35)" stroke-width="1.5"/><rect x="30" y="38" width="60" height="46" rx="10" fill="url(#afg)"/><path d="M45 38l-6 46M72 38l-6 46M30 54h60M30 67h60" stroke="rgba(255,255,255,.55)" stroke-width="2.4" stroke-linecap="round"/><path d="M63 50v19l15-9.5L63 50z" fill="#fff"/></svg>';
-      return h('div', { className: 'af-welcome' },
-        h('div', { className: 'af-welcome-art', dangerouslySetInnerHTML: { __html: art } }),
-        h('div', { className: 'af-welcome-title' }, '今晚想看点什么？'),
-        h('div', { className: 'af-welcome-text' }, '输入片名搜索，或从下面的热门分类开始。聚合搜索会把每个站点的结果分组展示，点开影片即可挑选线路和剧集。'),
-        h('div', { className: 'af-hot-words' }, HOT_FILM_WORDS.map((word) => h('button', {
-          key: word, className: 'af-hot-chip', type: 'button', onClick: () => { setKeywordInput(word); runSearch(1, word); },
-        }, word))));
+      return h(FilmHome, {
+        rpc, onOpen: openDetail,
+      });
     }
     const result = searchResult;
     const groups = Array.isArray(result.groups) ? result.groups : [];
@@ -852,13 +973,15 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
       h('span', { className: 'af-chip is-plain' }, h(AfIcon, { name: 'server', size: 13 }), h('span', null, detailNow.siteName || '')),
       h('span', { className: 'af-chip is-plain' }, detailNow.adapter || ''));
     const info = h('div', { className: 'af-detail-info' },
-      h('h2', { className: 'af-detail-name' }, detailNow.name),
+      h('div', { className: 'af-detail-head' },
+        h('h2', { className: 'af-detail-name' }, detailNow.name),
+        h('button', { className: 'af-btn is-ghost af-detail-back', type: 'button', onClick: goBackFromDetail },
+          h(AfIcon, { name: 'back', size: 16 }), h('span', null, '返回'))),
       metaChips,
       detailNow.summary ? h('p', { className: 'af-detail-summary' }, detailNow.summary) : h('p', { className: 'af-detail-summary is-empty' }, '暂无简介'),
       h('div', { className: 'af-detail-actions' },
         h('button', { className: `af-btn ${favorite ? 'is-active' : 'is-ghost'}`, type: 'button', disabled: busyKey === 'favorite', onClick: () => toggleFavorite(detailNow) },
-          h(AfIcon, { name: favorite ? 'heartFilled' : 'heart', size: 16 }), h('span', null, favorite ? '已收藏' : '收藏')),
-        h('button', { className: 'af-btn is-ghost', type: 'button', onClick: goBackFromDetail }, h(AfIcon, { name: 'back', size: 16 }), h('span', null, '返回'))));
+          h(AfIcon, { name: favorite ? 'heartFilled' : 'heart', size: 16 }), h('span', null, favorite ? '已收藏' : '收藏'))));
     const bodyChildren = [h('div', { key: 'top', className: 'af-detail-top' }, h(Poster, { url: detailNow.poster, extra: 'is-big' }), info)];
     const lines = Array.isArray(detailNow.lines) ? detailNow.lines : [];
     if (!lines.length) {
@@ -945,32 +1068,10 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   function renderSources() {
     const sites = snap.sources || [];
     const currentId = snap.settings && snap.settings.currentSiteId;
-    const importCard = importOpen ? h('div', { className: 'af-import-card' },
-      h('div', { className: 'af-import-title' }, h(AfIcon, { name: 'plus', size: 17 }), h('span', null, '导入站点源')),
-      h('p', { className: 'af-import-desc' }, '支持苹果 CMS 风格的 T0 XML 与 T1 JSON 接口。可填写配置文件地址，或粘贴 / 选择 zyfun 风格的站点 JSON；也可以直接粘贴一个站点接口地址，会自动识别类型为 T1 JSON。'),
-      h('div', { className: 'af-import-label' }, h(AfIcon, { name: 'link', size: 14 }), h('span', null, '配置地址 / 接口地址')),
-      h('div', { className: 'af-import-row' },
-        h('input', { className: 'af-input', type: 'url', placeholder: 'https://example.com/film-sites.json 或 https://example.com/api.php/provide/vod/', autoComplete: 'off', spellCheck: false, value: importUrl, onChange: (event) => setImportUrl(event.target.value) }),
-        h('button', { className: 'af-btn is-primary', type: 'button', disabled: importBusy, onClick: submitImportUrl }, h(AfIcon, { name: 'link', size: 16 }), h('span', null, '从地址导入'))),
-      h('div', { className: 'af-import-sep' }, '或者'),
-      h('div', { className: 'af-import-label-row' },
-        h('div', { className: 'af-import-label' }, h(AfIcon, { name: 'upload', size: 14 }), h('span', null, '配置内容')),
-        h('label', { className: 'af-btn is-ghost is-sm af-file-label' }, h(AfIcon, { name: 'upload', size: 14 }), h('span', null, '选择 JSON 文件'),
-          h('input', { ref: fileInputRef, type: 'file', accept: '.json,application/json', className: 'af-file', onChange: onImportFile }))),
-      h('textarea', { className: 'af-textarea', rows: 6, placeholder: '粘贴 zyfun 风格站点配置（{ "site": [ { "name": "示例站点", "api": "https://…/api.php/provide/vod/", "type": 1 } ] }）', spellCheck: false, value: importText, onChange: (event) => setImportText(event.target.value) }),
-      h('div', { className: 'af-import-actions' },
-        h('span', { className: 'af-import-busy' }, importBusy ? '正在导入，请稍候…' : ''),
-        h('button', { className: 'af-btn is-primary', type: 'button', disabled: importBusy, onClick: submitImportText }, h(AfIcon, { name: 'check', size: 16 }), h('span', null, '导入配置内容'))),
-      importError ? h('div', { className: 'af-import-error', role: 'alert' }, h(AfIcon, { name: 'info', size: 15 }), h('span', null, importError)) : null) : null;
-    const empty = h(EmptyState, {
-      icon: 'server', title: '还没有站点源',
-      text: '导入 T0 XML / T1 JSON 接口地址或 zyfun 站点配置后，就能在「影视」里聚合搜索。示例：{ "site": [ { "name": "示例", "api": "https://example.com/api.php/provide/vod/", "type": 1 } ] }',
-      actions: [{ label: importOpen ? '粘贴配置内容' : '导入站点', icon: 'plus', onClick: () => { setImportOpen(true); setImportError(''); } }],
-    });
     const rows = sites.map((site) => {
       const isCurrent = site.id === currentId;
       const confirming = confirmRemoveId === site.id;
-      return h('div', { key: site.id, className: 'af-site' },
+      return h('div', { key: site.id, className: 'af-site' + (isCurrent ? ' is-current' : '') },
         h('div', { className: 'af-site-icon' }, h(AfIcon, { name: 'globe', size: 22 })),
         h('div', { className: 'af-site-main' },
           h('div', { className: 'af-site-name' }, h('span', null, site.name),
@@ -986,19 +1087,19 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
             h(AfIcon, { name: 'check', size: 14 }), h('span', null, '设为当前')) : null,
           site.supported ? h('button', { className: `af-btn is-sm ${site.isActive ? 'is-ghost' : 'is-primary'}`, type: 'button', disabled: busyKey === `tog:${site.id}`, onClick: () => toggleSite(site) },
             h('span', null, site.isActive ? '停用' : '启用')) : null,
-          h('button', { className: `af-btn is-sm ${confirming ? 'is-danger' : 'is-ghost'}`, type: 'button', disabled: busyKey === `rm:${site.id}`, title: '移除站点', onClick: () => removeSite(site) },
+          h('button', { className: `af-btn is-sm ${confirming ? 'is-danger' : 'is-ghost'}`, type: 'button', disabled: busyKey === `rm:${site.id}`, title: '移除站点', 'aria-label': (confirming ? '确认移除' : '移除站点') + site.name, onClick: () => removeSite(site) },
             h(AfIcon, { name: 'trash', size: 14 }), h('span', null, confirming ? '确认移除' : '移除'))));
     });
     return h('div', { className: 'af-sources' },
       h('div', { className: 'af-sec-head' },
-        h('div', { className: 'af-sec-title' }, h(AfIcon, { name: 'server', size: 18 }), h('span', null, '站点源'), h('span', { className: 'af-badge is-green' }, `${sites.length} / ${snap.limits && snap.limits.maxSources != null ? snap.limits.maxSources : 100}`)),
+        h('div', { className: 'af-sec-title' }, h(AfIcon, { name: 'server', size: 18 }), h('span', null, '站点管理'), h('span', { className: 'af-badge is-green' }, `${sites.length} / ${snap.limits && snap.limits.maxSources != null ? snap.limits.maxSources : 100}`)),
         h('div', { className: 'af-sec-actions' }, h('button', {
           className: `af-btn ${importOpen ? 'is-ghost' : 'is-primary'}`, type: 'button',
           onClick: () => { setImportOpen((open) => !open); setImportError(''); },
         }, h(AfIcon, { name: importOpen ? 'close' : 'plus', size: 16 }), h('span', null, importOpen ? '收起导入' : '导入站点')))),
-      importCard,
-      sites.length ? h('div', { className: 'af-site-list' }, rows) : empty,
-      sites.length ? h('p', { className: 'af-sources-tip' }, '提示：站点启用后可参与搜索，停用只保留配置；影视接口由各站点自行提供，是否可用取决于站点状态与网络连通性。') : null);
+      importOpen ? importPane : null,
+      h('div', { className: 'af-site-list' }, rows),
+      h('p', { className: 'af-sources-tip' }, '停用的站点会保留配置，不参与聚合搜索。'));
   }
 
   let viewNode;
@@ -1006,6 +1107,8 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
     viewNode = h(ErrorState, { title: '影视数据加载失败', message: fatal, actions: [{ label: '重试', onClick: retryLoad }] });
   } else if (loading) {
     viewNode = h(StateBlock, { kind: 'loading', text: '正在加载影视数据…' });
+  } else if (!snap.sources.length && (view === 'search' || view === 'sources')) {
+    viewNode = importPane;
   } else if (view === 'sources') {
     viewNode = renderSources();
   } else if (view === 'favorites') {
@@ -1020,6 +1123,164 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
 
   const stageVisible = stageOpen && !!playing;
   const nowShow = !!playing && !stageOpen;
+
+  // ── zyfun 风格自定义播放控制（快进/快退、清晰度/线路、倍速、音量、全屏）──
+  const setStageMenu = (next) => {
+    const value = next || '';
+    stageMenuRef.current = value;
+    setStageMenuState(value);
+  };
+  const stageShowControls = () => {
+    setControlsShown(true);
+    if (stageControlsTimerRef.current) clearTimeout(stageControlsTimerRef.current);
+    stageControlsTimerRef.current = setTimeout(() => {
+      stageControlsTimerRef.current = null;
+      setControlsShown(false);
+    }, 3000);
+  };
+  const stageVideo = videoRef.current;
+  const stagePaused = !stageVideo || stageVideo.paused;
+  const stageTime = stageVideo && Number.isFinite(stageVideo.currentTime) ? stageVideo.currentTime : 0;
+  const stageDuration = stageVideo && Number.isFinite(stageVideo.duration) && stageVideo.duration > 0 ? stageVideo.duration : 0;
+  const stageVolume = stageVideo && Number.isFinite(stageVideo.volume) ? stageVideo.volume : 1;
+  const stageMuted = !!(stageVideo && stageVideo.muted);
+  const stageRate = stageVideo && Number.isFinite(stageVideo.playbackRate) ? stageVideo.playbackRate : 1;
+  const stageLines = playing && playing.detail && Array.isArray(playing.detail.lines) ? playing.detail.lines : [];
+  const hlsLevels = hlsRef.current && Array.isArray(hlsRef.current.levels) ? hlsRef.current.levels : [];
+  const stageControlsVisible = controlsShown || stagePaused || !!stageMenu
+    || !!(playing && (playing.loading || playing.error || playing.autoplayBlocked));
+  const stageProgress = stageDuration > 0 ? Math.min(100, (stageTime / stageDuration) * 100) : 0;
+  const stageLevelLabel = (level, index) => {
+    if (level && level.height) return `${level.height}P`;
+    if (level && level.width) return `${level.width}宽`;
+    return `清晰度${index + 1}`;
+  };
+  const stageQualityLabel = hlsLevel >= 0 && hlsLevels[hlsLevel]
+    ? stageLevelLabel(hlsLevels[hlsLevel], hlsLevel)
+    : (hlsLevels.length > 1 ? '自动' : ((playing && playing.lineName) || '清晰度'));
+  const stageFullscreen = typeof document !== 'undefined' && !!document.fullscreenElement;
+
+  const toggleStagePlay = () => {
+    const v = videoRef.current;
+    const p = playingRef.current;
+    if (!v || !p) return;
+    if (p.error) { retryPlayback(); return; }
+    if (v.paused) {
+      if (p.autoplayBlocked) updatePlaying({ ...p, autoplayBlocked: false });
+      attemptPlay();
+      stageShowControls();
+    } else {
+      try { v.pause(); } catch { /* 忽略 */ }
+    }
+  };
+  const seekStageBy = (delta) => {
+    const v = videoRef.current;
+    if (!v) return;
+    const limit = Number.isFinite(v.duration) && v.duration > 0 ? Math.max(0, v.duration - 0.2) : Number.MAX_SAFE_INTEGER;
+    const target = Math.min(Math.max(0, (Number(v.currentTime) || 0) + delta), limit);
+    try { v.currentTime = target; } catch { /* 元数据尚未就绪 */ }
+    stageShowControls();
+  };
+  const setStageProgress = (fraction) => {
+    const v = videoRef.current;
+    if (!v || !(v.duration > 0) || !Number.isFinite(v.duration)) return;
+    try { v.currentTime = Math.min(Math.max(0, fraction * v.duration), Math.max(0, v.duration - 0.2)); } catch { /* 忽略 */ }
+  };
+  const toggleStageMute = () => {
+    const v = videoRef.current;
+    if (v) v.muted = !v.muted;
+  };
+  const changeStageVolume = (value) => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.volume = Math.min(1, Math.max(0, Number(value) || 0));
+    if (v.volume > 0) v.muted = false;
+  };
+  const changeStageRate = (rate) => {
+    const v = videoRef.current;
+    if (v) { try { v.playbackRate = rate; } catch { /* 忽略 */ } }
+    setStageMenu('');
+  };
+  const toggleStageFullscreen = () => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) { try { document.exitFullscreen(); } catch { /* 忽略 */ } return; }
+    const el = videoWrapRef.current;
+    if (el && typeof el.requestFullscreen === 'function') el.requestFullscreen().catch(() => {});
+  };
+  const selectStageLine = (lineIndex) => {
+    const p = playingRef.current;
+    if (!p) return;
+    setStageMenu('');
+    if (lineIndex === p.lineIndex) return;
+    const v = videoRef.current;
+    const resume = v && Number.isFinite(v.currentTime) && v.currentTime > 0 ? v.currentTime : 0;
+    playEpisode(lineIndex, p.episodeIndex);
+    pendingResumeRef.current = resume;
+  };
+  const selectHlsLevel = (index) => {
+    const hls = hlsRef.current;
+    if (hls) { try { hls.currentLevel = index; } catch { /* 忽略 */ } }
+    setHlsLevelState(index);
+    setStageMenu('');
+  };
+  stageControlRef.current = { toggle: toggleStagePlay, seekBy: seekStageBy, fullscreen: toggleStageFullscreen, mute: toggleStageMute };
+
+  React.useEffect(() => {
+    if (!stageVisible) {
+      if (stageControlsTimerRef.current) { clearTimeout(stageControlsTimerRef.current); stageControlsTimerRef.current = null; }
+      return undefined;
+    }
+    setControlsShown(true);
+    if (stageControlsTimerRef.current) clearTimeout(stageControlsTimerRef.current);
+    stageControlsTimerRef.current = setTimeout(() => {
+      stageControlsTimerRef.current = null;
+      setControlsShown(false);
+    }, 3200);
+    return () => {
+      if (stageControlsTimerRef.current) { clearTimeout(stageControlsTimerRef.current); stageControlsTimerRef.current = null; }
+    };
+  }, [stageVisible, playing && playing.episodeIndex, playing && playing.lineIndex]);
+
+  React.useEffect(() => {
+    if (!stageVisible) return undefined;
+    const onKey = (event) => {
+      const target = event.target;
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.code === 'Space' || event.key === ' ') {
+        event.preventDefault();
+        stageControlRef.current.toggle?.();
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        stageControlRef.current.seekBy?.(-10);
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        stageControlRef.current.seekBy?.(10);
+      } else if (event.key === 'f' || event.key === 'F') {
+        event.preventDefault();
+        stageControlRef.current.fullscreen?.();
+      } else if (event.key === 'm' || event.key === 'M') {
+        event.preventDefault();
+        stageControlRef.current.mute?.();
+      } else if (event.key === 'Escape') {
+        if (stageMenuRef.current) {
+          event.preventDefault();
+          stageMenuRef.current = '';
+          setStageMenuState('');
+        } else {
+          closeStage();
+        }
+      }
+    };
+    const onFullscreenChange = () => bumpVideoUi();
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, [stageVisible, closeStage]);
+
   const nowText = playing
     ? `${playing.error ? '播放失败 · ' : playing.loading ? '正在加载 · ' : '正在播放 · '}${(playing.detail && playing.detail.name) || ''}${playing.episodeName ? ` · ${playing.episodeName}` : ''}`
     : '';
@@ -1050,37 +1311,13 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   }
 
   return h('div', { className: 'af-root', 'data-view': view, 'data-version': version || 'dev' },
-    h('aside', { className: 'af-aside' },
-      h('div', { className: 'af-brand' },
-        h('div', { className: 'af-brand-logo', 'aria-hidden': 'true' }, h(AfIcon, { name: 'film', size: 20 })),
-        h('span', { className: 'af-brand-name' }, '音影院'),
-        h('span', { className: 'af-version', title: `音影院 ${versionLabel}`, 'aria-label': `版本 ${versionLabel}` }, versionLabel)),
-      h('nav', { className: 'af-nav', 'aria-label': '影视导航' }, h('span', { className: 'af-nav-caption', 'aria-hidden': 'true' }, '影视库'), navItems.map(([key, label, icon]) => h('button', {
-        key, className: `af-nav-btn${activeNav === key ? ' is-active' : ''}`, type: 'button', title: label, 'data-nav': key,
-        'aria-current': activeNav === key ? 'page' : 'false', onClick: () => setView(key),
-      }, h(AfIcon, { name: icon, size: 21 }), h('span', { className: 'af-nav-label' }, label)))),
-      h('div', { className: 'af-mode' },
-        h('button', { className: 'af-nav-btn af-back', type: 'button', title: '回到音乐', 'aria-label': '回到音乐', onClick: () => onMusicClick() }, h(AfIcon, { name: 'music', size: 18 }), h('span', { className: 'af-nav-label' }, '音乐'))),
-      h('div', { className: 'af-aside-foot' },
-        h('button', {
-          className: `af-nav-btn af-settings-trigger${settingsOpen ? ' is-active' : ''}`, type: 'button', title: '设置', 'aria-label': '打开设置',
-          'aria-haspopup': 'dialog', 'aria-expanded': settingsOpen ? 'true' : 'false', 'aria-controls': 'ac-settings-panel',
-          'data-settings-trigger': 'film', onClick: () => { if (typeof onOpenSettings === 'function') onOpenSettings(); },
-        }, h(AfIcon, { name: 'settings', size: 19 }), h('span', { className: 'af-nav-label' }, '设置')),
-        h('div', { className: 'af-aside-site', title: currentSite ? `当前站点：${currentSite.name}` : '尚未配置站点' },
-          h('span', { className: 'af-aside-sitehead' }, h('span', { className: 'af-site-dot' }), h('span', null, '当前站点')),
-          h('span', { className: 'af-aside-site-name' }, currentSite ? currentSite.name : '未配置站点')))),
-    h('section', { className: 'af-main' },
-      h('header', { className: 'af-toolbar' },
-        h('div', { className: 'af-title' }, h('h1', { className: 'af-title-main' }, meta[0]), h('p', { className: 'af-title-sub' }, meta[1])),
-        h('form', { className: 'af-search-form', onSubmit: (event) => { event.preventDefault(); runSearch(1); } },
-          h('div', { className: 'af-search-box' },
-            h('input', { ref: searchInputRef, className: 'af-search-input', type: 'search', placeholder: '搜索电影、剧集、动漫…', autoComplete: 'off', spellCheck: false, 'aria-label': '搜索影视', value: keywordInput, onChange: (event) => setKeywordInput(event.target.value) })),
-          h('div', { className: 'af-scope-wrap' },
-            h('select', { className: 'af-select af-scope-select', title: '搜索范围', 'aria-label': '搜索范围', value: scope, onChange: (event) => setScope(event.target.value === 'all' ? 'all' : 'site') },
-              h('option', { value: 'site' }, '当前站点'), h('option', { value: 'all' }, '全部启用站点')),
-            h(AfIcon, { name: 'chevronDown', size: 14 })),
-          h('button', { className: 'af-btn is-primary af-search-submit', type: 'submit', title: '搜索', disabled: searching }, h(AfIcon, { name: 'search', size: 17 }), h('span', null, '搜索')))),
+    h('section', { className: 'ac-main af-main' },
+      h(Controls.Toolbar, {
+        Icon: AfIcon, film: true, view, onView: setView, onSwitch: onMusic, settingsOpen, onOpenSettings,
+        sourceName: currentSite?.name, query: keywordInput, onQuery: setKeywordInput, searching,
+        inputRef: searchInputRef, onSearch: () => runSearch(1),
+        scopes: SEARCH_SCOPES, scope, onScope: setScope,
+      }),
       h('div', { className: 'af-view' }, viewNode),
       h('div', { className: 'af-nowbar', hidden: !nowShow },
         h('span', { className: 'af-nowbar-dot' }),
@@ -1093,8 +1330,54 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
         h('div', { className: 'af-stage-meta' },
           h('strong', { className: 'af-stage-title' }, (playing && playing.detail && playing.detail.name) || (stageVisible ? '正在播放' : '')),
           h('span', { className: 'af-stage-sub' }, playing ? [playing.lineName, playing.episodeName].filter(Boolean).join(' · ') : ''))),
-      h('div', { className: 'af-video-wrap' },
-        h('video', { ref: videoRef, className: 'af-video', controls: true, playsInline: true, preload: 'metadata', 'aria-label': '影视播放器' }),
-        overlay)),
+      h('div', {
+        className: `af-video-wrap${stageControlsVisible ? ' show-controls' : ''}`,
+        ref: videoWrapRef,
+        onPointerMove: () => { if (stageVisible) stageShowControls(); },
+      },
+        h('video', {
+          ref: videoRef, className: 'af-video', controls: false, playsInline: true, preload: 'metadata', 'aria-label': '影视播放器',
+          onClick: () => toggleStagePlay(), onDoubleClick: () => toggleStageFullscreen(),
+        }),
+        overlay,
+        stageVisible && !(playing && playing.error)
+          ? h('div', { className: `af-qcontrols${stageControlsVisible ? ' is-visible' : ''}`, role: 'group', 'aria-label': '播放控制', onPointerDown: (event) => { event.stopPropagation(); stageShowControls(); } },
+            h('div', { className: 'af-q-progress-row' },
+              h('input', {
+                className: 'af-q-progress', type: 'range', min: 0, max: 1000, step: 1,
+                value: stageDuration > 0 ? Math.round(Math.min(1, stageTime / stageDuration) * 1000) : 0,
+                disabled: stageDuration <= 0, 'aria-label': '播放进度', style: { '--af-fill': `${stageProgress}%` },
+                onChange: (event) => setStageProgress(Number(event.target.value) / 1000),
+              })),
+            h('div', { className: 'af-q-bar' },
+              h('div', { className: 'af-q-left' },
+                h('button', { className: 'af-q-btn af-q-play', type: 'button', title: stagePaused ? '播放' : '暂停', 'aria-label': stagePaused ? '播放' : '暂停', onClick: () => toggleStagePlay() }, h(AfIcon, { name: stagePaused ? 'play' : 'pause', size: 20 })),
+                h('button', { className: 'af-q-btn', type: 'button', title: '上一集', 'aria-label': '上一集', disabled: !playing || playing.episodeIndex <= 0, onClick: () => { const p = playingRef.current; if (p && p.episodeIndex > 0) playEpisode(p.lineIndex, p.episodeIndex - 1); } }, h(AfIcon, { name: 'prev', size: 17 })),
+                h('button', { className: 'af-q-btn af-q-skip', type: 'button', title: '快退 10 秒（←）', 'aria-label': '快退 10 秒', onClick: () => seekStageBy(-10) }, h(AfIcon, { name: 'rewind', size: 17 }), h('span', null, '10s')),
+                h('button', { className: 'af-q-btn af-q-skip', type: 'button', title: '快进 10 秒（→）', 'aria-label': '快进 10 秒', onClick: () => seekStageBy(10) }, h(AfIcon, { name: 'forward', size: 17 }), h('span', null, '10s')),
+                h('button', { className: 'af-q-btn', type: 'button', title: '下一集', 'aria-label': '下一集', disabled: !playing || !playing.detail || playing.episodeIndex + 1 >= ((playing.detail.lines[playing.lineIndex] || {}).episodes || []).length, onClick: () => { const p = playingRef.current; const eps = p && p.detail && p.detail.lines[p.lineIndex] ? p.detail.lines[p.lineIndex].episodes || [] : []; if (p && p.episodeIndex + 1 < eps.length) playEpisode(p.lineIndex, p.episodeIndex + 1); } }, h(AfIcon, { name: 'next', size: 17 })),
+                h('span', { className: 'af-q-time' }, `${fmtClock(stageTime)} / ${stageDuration > 0 ? fmtClock(stageDuration) : '--:--'}`)),
+              h('div', { className: 'af-q-right' },
+                h('div', { className: 'af-q-menu-wrap' },
+                  h('button', { className: 'af-q-text-btn', type: 'button', title: '清晰度 / 线路', 'aria-label': '清晰度 / 线路', onClick: () => setStageMenu(stageMenu === 'quality' ? '' : 'quality') }, h('span', null, stageQualityLabel), h(AfIcon, { name: 'chevronDown', size: 14 })),
+                  stageMenu === 'quality'
+                    ? h('div', { className: 'af-q-menu', role: 'menu' },
+                      hlsLevels.length > 1 ? h('div', { className: 'af-q-menu-title' }, '清晰度') : null,
+                      hlsLevels.length > 1 ? h('button', { type: 'button', className: `af-q-menu-item${hlsLevel < 0 ? ' is-active' : ''}`, onClick: () => selectHlsLevel(-1) }, h('span', null, '自动'), hlsLevel < 0 ? h('span', { className: 'af-q-check' }, '✓') : null) : null,
+                      hlsLevels.length > 1 ? hlsLevels.map((level, index) => h('button', { key: `lv-${index}`, type: 'button', className: `af-q-menu-item${hlsLevel === index ? ' is-active' : ''}`, onClick: () => selectHlsLevel(index) }, h('span', null, stageLevelLabel(level, index)), hlsLevel === index ? h('span', { className: 'af-q-check' }, '✓') : null)) : null,
+                      stageLines.length ? h('div', { className: 'af-q-menu-title' }, '线路') : null,
+                      stageLines.map((line, index) => h('button', { key: `ln-${index}`, type: 'button', className: `af-q-menu-item${playing && playing.lineIndex === index ? ' is-active' : ''}`, title: line.name || `线路${index + 1}`, onClick: () => selectStageLine(index) }, h('span', null, (line.name || `线路${index + 1}`).slice(0, 40)), playing && playing.lineIndex === index ? h('span', { className: 'af-q-check' }, '✓') : null)))
+                    : null),
+                h('div', { className: 'af-q-menu-wrap' },
+                  h('button', { className: 'af-q-text-btn', type: 'button', title: '倍速', 'aria-label': `倍速 ${stageRate}x`, onClick: () => setStageMenu(stageMenu === 'speed' ? '' : 'speed') }, `${Number(stageRate.toFixed(2))}x`),
+                  stageMenu === 'speed'
+                    ? h('div', { className: 'af-q-menu', role: 'menu' },
+                      h('div', { className: 'af-q-menu-title' }, '倍速'),
+                      [0.75, 1, 1.25, 1.5, 2].map((rate) => h('button', { key: rate, type: 'button', className: `af-q-menu-item${Math.abs(stageRate - rate) < 0.01 ? ' is-active' : ''}`, onClick: () => changeStageRate(rate) }, h('span', null, `${rate}x`), Math.abs(stageRate - rate) < 0.01 ? h('span', { className: 'af-q-check' }, '✓') : null)))
+                    : null),
+                h('button', { className: 'af-q-btn', type: 'button', title: stageMuted ? '取消静音（M）' : '静音（M）', 'aria-label': stageMuted ? '取消静音' : '静音', onClick: () => toggleStageMute() }, h(AfIcon, { name: stageMuted || stageVolume === 0 ? 'mute' : 'volume', size: 18 })),
+                h('input', { className: 'af-q-volume', type: 'range', min: 0, max: 1, step: 0.01, 'aria-label': '音量', value: stageMuted ? 0 : stageVolume, style: { '--af-fill': `${(stageMuted ? 0 : stageVolume) * 100}%` }, onChange: (event) => changeStageVolume(Number(event.target.value)) }),
+                h('button', { className: 'af-q-btn', type: 'button', title: stageFullscreen ? '退出全屏' : '全屏（F）', 'aria-label': stageFullscreen ? '退出全屏' : '全屏', onClick: () => toggleStageFullscreen() }, h(AfIcon, { name: stageFullscreen ? 'exitFullscreen' : 'fullscreen', size: 18 })))))
+          : null)),
     h('div', { className: 'af-toasts', role: 'status', 'aria-live': 'polite' }, toasts.map((item) => h('div', { key: item.id, className: `af-toast is-${item.kind}` }, item.text))));
 }

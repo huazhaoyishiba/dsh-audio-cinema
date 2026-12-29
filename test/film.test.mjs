@@ -125,14 +125,15 @@ function makeCmsFetch(calls = []) {
     if (url.hostname === 'img.test') return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
     if (url.hostname === 't1.test') {
       const ac = url.searchParams.get('ac');
-      if (ac === 'list') return Response.json({ code: 1, class: [{ type_id: 1, type_name: '电影', type_pid: 0 }, { type_id: 2, type_name: '连续剧', type_pid: 0 }], list: [] });
+      if (ac === 'class' || ac === 'list') return Response.json({ code: 1, class: [{ type_id: 1, type_name: '电影', type_pid: 0 }, { type_id: 2, type_name: '连续剧', type_pid: 0 }], list: [T1_VIDEO] });
       if (ac === 'detail') return Response.json({ code: 1, list: [] });
+      if (ac === 'videolist' && url.searchParams.get('t')) return Response.json({ code: 1, page: Number(url.searchParams.get('pg')) || 1, pagecount: 9, total: 45, list: [T1_VIDEO] });
       if (url.searchParams.get('ids')) return Response.json({ code: 1, list: [T1_VIDEO], page: 1, pagecount: 1, total: 1 });
       assert.equal(url.searchParams.get('wd'), '测试');
       return Response.json({ code: 1, page: Number(url.searchParams.get('pg')), pagecount: 3, total: 45, list: [T1_VIDEO] });
     }
     if (url.hostname === 't0.test') {
-      if (url.searchParams.get('ac') === 'list') return xmlResponse(T0_LIST);
+      if (url.searchParams.get('ac') === 'list' || url.searchParams.get('ac') === 'class') return xmlResponse(T0_LIST);
       if (url.searchParams.get('ids')) return xmlResponse(T0_DETAIL);
       assert.equal(url.searchParams.get('wd'), '测试');
       return xmlResponse(T0_LIST);
@@ -147,6 +148,14 @@ test('T1 JSON 适配器：搜索、详情与字段清洗', async () => {
   const site = { api: T1_BASE };
   const categories = await t1.listCategories(site, { fetchImpl, timeoutMs: 3000 });
   assert.deepEqual(categories.map((c) => c.name), ['电影', '连续剧']);
+  const recommend = await t1.browseSite(site, { page: 1 }, { fetchImpl, timeoutMs: 3000 });
+  assert.deepEqual(recommend.items.map((item) => item.name), ['测试影片']);
+  assert.ok(calls.some((call) => /[?&]ac=class(&|$)/.test(call.url)), '推荐列表使用 ac=class（zyfun homeVod）');
+  const byCategory = await t1.browseSite(site, { categoryId: '2', page: 2 }, { fetchImpl, timeoutMs: 3000 });
+  assert.deepEqual(byCategory.items.map((item) => item.name), ['测试影片']);
+  assert.match(calls.at(-1).url, /ac=videolist/);
+  assert.match(calls.at(-1).url, /t=2/);
+  assert.match(calls.at(-1).url, /pg=2/);
   const page = await t1.searchSite(site, '测试', 2, { fetchImpl, timeoutMs: 3000 });
   assert.equal(page.items.length, 1);
   assert.equal(page.items[0].poster, 'https://img.test/a.jpg');
@@ -576,4 +585,29 @@ test('zyfun 站点（非备份）：searchable 别名、type 缺省为 T1、play
   assert.equal(detail.lines[0].episodes[0].url, '/play/xyz', '配置了 playUrl 时保留相对播放值');
   await assert.rejects(film.play({ siteId: site.id, videoId: '1', lineIndex: 0, episodeIndex: 0 }), /需要播放解析器嗅探/);
   assert.ok(calls.includes('https://page.test/?url=/play/xyz'), '非 json: 的 playUrl 与播放值拼接');
+});
+
+test('播放页 HTML 内嵌 m3u8：嗅探并校验后可按 HLS 线路播放', async () => {
+  const store = { value: null };
+  const fetchImpl = async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === 't1.test') {
+      return new Response(JSON.stringify({ list: [{ vod_id: '7', vod_name: '测试片', vod_play_from: 'yun', vod_play_url: '第1集$/play/abc' }] }), { status: 200 });
+    }
+    if (url.hostname === 'page.test') {
+      return new Response('<html><script>var p={"url":"https:\\/\\/cdn.test\\/v\\/abc\\/index.m3u8"}</script></html>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    }
+    if (url.hostname === 'cdn.test' && url.pathname.endsWith('/index.m3u8')) {
+      return new Response('#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:10,\nseg0.ts\n', { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } });
+    }
+    throw new Error(`unexpected ${url}`);
+  };
+  const film = createFilmEngine({ load: async () => store.value, save: async (v) => { store.value = v; }, fetchImpl, timeoutMs: 3000 });
+  const res = await film.dispatch({ type: 'source.import', input: { text: JSON.stringify({ site: [{ name: '嗅探站', api: 'https://t1.test/api', playUrl: 'https://page.test/?url=' }] }) } });
+  const site = res.state.sources.find((s) => s.name === '嗅探站');
+  const play = await film.play({ siteId: site.id, videoId: '7', lineIndex: 0, episodeIndex: 0 });
+  assert.equal(play.kind, 'hls', '内嵌 index.m3u8 的播放页被识别为 HLS 线路');
+  const played = await film.serve(new URL(play.url, 'http://x.test').pathname, {});
+  assert.equal(played.status, 200);
+  assert.match(String(played.body), /#EXTM3U/);
 });

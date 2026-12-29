@@ -152,6 +152,7 @@ export function parseSearchResult(value) {
 export function parseResolveInput(value) {
   object(value, '播放参数');
   const out = { track: parseTrack(value.track) };
+  if (value.refresh === true) out.refresh = true;
   if (value.sourceId !== undefined && value.sourceId !== null && value.sourceId !== '') out.sourceId = text(value.sourceId, '音源编号', 1, 64);
   if (value.quality !== undefined && value.quality !== null && value.quality !== '') {
     if (!QUALITYS.includes(value.quality)) throw new TypeError('音质无效');
@@ -163,7 +164,10 @@ export function parseResolveInput(value) {
 export function parseResolveResult(value) {
   object(value, '播放地址');
   if (typeof value.url !== 'string' || !value.url.startsWith(STREAM_PREFIX) || value.url.length > 4096) throw new TypeError('播放地址无效');
-  return { url: value.url, quality: optionalText(value.quality, '音质', 16), proxied: value.proxied === true };
+  const result = { url: value.url, quality: optionalText(value.quality, '音质', 16), proxied: value.proxied === true };
+  if (value.provider) result.provider = optionalText(value.provider, '播放平台', 64);
+  if (value.cached === true) result.cached = true;
+  return result;
 }
 
 export function parseLyricInput(value) {
@@ -346,6 +350,28 @@ export function parseFilmSearchResult(value) {
   return value;
 }
 
+export function parseFilmBrowseInput(value) {
+  object(value ?? {}, '影视浏览参数');
+  const out = { page: int(value.page, '页码', 1, 1000, 1) };
+  const siteId = optionalText(value.siteId, '站点 ID', 120).slice(0, 120);
+  if (siteId) out.siteId = siteId;
+  const categoryId = optionalText(value.categoryId, '分类 ID', 64).slice(0, 64);
+  if (categoryId) out.categoryId = categoryId;
+  return out;
+}
+
+export function parseFilmBrowseResult(value) {
+  object(value, '影视浏览结果');
+  if (!Array.isArray(value.items)) throw new TypeError('影视浏览结果格式无效');
+  return value;
+}
+
+export function parseFilmHomeResult(value) {
+  object(value, '影视首页数据');
+  if (!Array.isArray(value.items) || !Array.isArray(value.categories)) throw new TypeError('影视首页数据格式无效');
+  return value;
+}
+
 export function parseFilmDetailResult(value) {
   object(value, '影片详情');
   if (!Array.isArray(value.lines)) throw new TypeError('影片详情格式无效');
@@ -369,11 +395,14 @@ const METHODS = [
   { method: 'state', parameters: [], result: ['state:result', parseSnapshot] },
   { method: 'action', parameters: [['input', parseAction]], result: ['action:result', parseSnapshot] },
   { method: 'search', parameters: [['input', parseSearchInput]], result: ['search:result', parseSearchResult] },
+  { method: 'recommend', parameters: [], result: ['recommend:result', parseSearchResult] },
   { method: 'resolve', parameters: [['input', parseResolveInput]], result: ['resolve:result', parseResolveResult] },
   { method: 'lyric', parameters: [['input', parseLyricInput]], result: ['lyric:result', parseLyricResult] },
   { method: 'filmState', parameters: [], result: ['filmState:result', parseFilmSnapshot] },
   { method: 'filmAction', parameters: [['input', parseFilmAction]], result: ['filmAction:result', parseFilmActionResult] },
   { method: 'filmSearch', parameters: [['input', parseFilmSearchInput]], result: ['filmSearch:result', parseFilmSearchResult] },
+  { method: 'filmHome', parameters: [], result: ['filmHome:result', parseFilmHomeResult] },
+  { method: 'filmBrowse', parameters: [['input', parseFilmBrowseInput]], result: ['filmBrowse:result', parseFilmBrowseResult] },
   { method: 'filmDetail', parameters: [['input', parseFilmDetailInput]], result: ['filmDetail:result', parseFilmDetailResult] },
   { method: 'filmPlay', parameters: [['input', parseFilmPlayInput]], result: ['filmPlay:result', parseFilmPlayResult] },
 ];

@@ -10,6 +10,9 @@ SPDX-License-Identifier: MIT（本项目自身代码，见 LICENSE）
    版权：lx-music-desktop contributors
 
    涉及的文件与内容：
+   - src/music/lx-playback.mjs
+       参考 src/renderer/utils/musicSdk/index.js 和 src/renderer/core/music/{online,utils}.ts
+       的同曲匹配、缓存与切换平台逻辑，改为服务端内存缓存和宿主流票据。
    - src/music/lx-sdk.mjs
        移植自 lx-music-desktop 2.x 的曲库搜索实现：
          src/renderer/utils/musicSdk/{kw,kg,tx,wy,mg}/musicSearch.js

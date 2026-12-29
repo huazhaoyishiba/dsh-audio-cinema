@@ -19,6 +19,7 @@ test('客户端工厂可由宿主初始化，React 只由宿主提供一次', ()
     createElement() { return {}; },
     useState() { return [null, () => {}]; },
     useEffect() {},
+    memo(component) { return component; },
   };
   const exports = descriptor.factory((name) => {
     assert.equal(name, 'react');

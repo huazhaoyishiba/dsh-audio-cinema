@@ -1,6 +1,7 @@
 // 落雪音乐自定义源宿主（独立 Worker）。在 vm 上下文里运行用户导入的播放地址解析脚本，
 // 只暴露落雪 preload 的 lx 接口；脚本自身发起的网络请求转交主线程执行（走同一 fetch 边界）。
 // lx 事件 / request 语义对齐 lx-music-desktop 2.x（Apache-2.0）的 userApi/renderer/preload.js。
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { parentPort } from 'node:worker_threads';
 import vm from 'node:vm';
 import nodeCrypto from 'node:crypto';
@@ -21,6 +22,8 @@ let alertPosted = false;
 let initialized = false;
 let httpSeq = 0;
 const httpPending = new Map();
+// 并发的歌曲请求可能共享一个 Worker，HTTP 状态必须归属到发起请求的那次调用。
+const invocation = new AsyncLocalStorage();
 
 function errorText(error, max = 600) {
   let text;
@@ -82,7 +85,7 @@ function lxRequest(url, options, callback) {
   const id = ++httpSeq;
   const timeout = typeof options.timeout === 'number' && options.timeout > 0 ? Math.min(options.timeout, 60000) : 60000;
 
-  const finish = (error, data) => {
+  const finish = AsyncLocalStorage.bind((error, data) => {
     if (settled) return;
     settled = true;
     if (timer) { clearTimeout(timer); timer = null; }
@@ -91,6 +94,8 @@ function lxRequest(url, options, callback) {
       try { callback.call(lx, error, null, null); } catch (callbackError) { postInitError(callbackError); }
       return;
     }
+    const context = invocation.getStore();
+    if (context && data.statusCode >= 400 && context.status !== 429) context.status = data.statusCode;
     let body = data.text;
     try { body = JSON.parse(data.text); } catch { /* 保留原始文本 */ }
     const resp = {
@@ -102,7 +107,7 @@ function lxRequest(url, options, callback) {
       body,
     };
     try { callback.call(lx, null, resp, body); } catch (callbackError) { postInitError(callbackError); }
-  };
+  });
 
   httpPending.set(id, finish);
   // 主线程负责真正的超时；这里晚 400ms 兜底，防止消息丢失后回调永不触发。
@@ -271,15 +276,16 @@ function start(message) {
 
 async function handleInvoke(message) {
   const { id, payload } = message;
+  const context = { status: 0 };
   try {
     if (typeof requestHandler !== 'function') throw new Error('Request event is not defined');
-    const response = await requestHandler.call(lx, payload);
+    const response = await invocation.run(context, () => requestHandler.call(lx, payload));
     if (payload?.action === 'musicUrl') {
       if (typeof response !== 'string' || response.length > 2048 || !/^https?:/.test(response)) throw new Error('返回的播放地址无效');
     }
     post({ type: 'result', id, ok: true, data: response });
   } catch (error) {
-    post({ type: 'result', id, ok: false, error: errorText(error) });
+    post({ type: 'result', id, ok: false, status: context.status, error: errorText(error) });
   }
 }
 

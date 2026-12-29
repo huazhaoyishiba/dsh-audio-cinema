@@ -53,7 +53,9 @@ function normalizeItem(raw, base) {
 }
 
 export async function listCategories(site, opts = {}) {
-  const { data, base } = await request(site, { ac: 'list' }, opts);
+  let data;
+  try { ({ data } = await request(site, { ac: 'class' }, opts)); }
+  catch { ({ data } = await request(site, {}, opts)); }
   const classes = Array.isArray(data?.class) ? data.class : [];
   const out = [];
   for (const entry of classes) {
@@ -64,6 +66,40 @@ export async function listCategories(site, opts = {}) {
     if (out.length >= 60) break;
   }
   return out;
+}
+
+/** zyfun 的 homeVod：用 ac=class 返回的 list 当推荐/最新列表；列表缺海报时用 ac=detail 批量补全。 */
+async function homeVideos(site, page, opts) {
+  let data;
+  let base;
+  try { ({ data, base } = await request(site, page > 1 ? { ac: 'class', pg: page } : { ac: 'class' }, opts)); }
+  catch { ({ data, base } = await request(site, page > 1 ? { ac: 'class', pg: page } : {}, opts)); }
+  let list = Array.isArray(data?.list) ? data.list : [];
+  if (list.length && !list[0]?.vod_pic) {
+    const ids = list.map((v) => String(v.vod_id ?? v.id ?? '')).filter(Boolean).join(',');
+    if (ids) {
+      try {
+        const { data: detailData } = await request(site, { ac: 'detail', ids }, opts);
+        const detailList = Array.isArray(detailData?.list) ? detailData.list : [];
+        if (detailList.length) list = detailList;
+      } catch { /* 海报补全失败不影响列表展示 */ }
+    }
+  }
+  const items = [];
+  for (const raw of list) {
+    const item = normalizeItem(raw, base);
+    if (item) items.push(item);
+    if (items.length >= 60) break;
+  }
+  if (!items.length) {
+    const message = failureMessage(data);
+    if (message) throw new Error(message);
+    return { items: [], page, hasMore: false, total: 0 };
+  }
+  const pageCount = Number(data?.pagecount ?? data?.page_count ?? page);
+  const hasMore = Number.isFinite(pageCount) ? page < pageCount && items.length > 0 : list.length >= 20;
+  const total = Number(data?.total ?? 0);
+  return { items, page: Number(data?.page) || page, hasMore, total: Number.isFinite(total) && total > 0 ? total : items.length };
 }
 
 export async function searchSite(site, keyword, page, opts = {}) {
@@ -97,6 +133,31 @@ export async function searchSite(site, keyword, page, opts = {}) {
   const hasMore = Number.isFinite(pageCount) ? page < pageCount && items.length > 0 : list.length >= 20;
   const total = Number(data?.total ?? 0);
   return { items, page, hasMore, total: Number.isFinite(total) && total > 0 ? total : items.length };
+}
+
+/** 分类浏览 / 最近更新：ac=videolist[&t=分类][&pg=页码]。 */
+export async function browseSite(site, input = {}, opts = {}) {
+  const page = Math.max(1, Number(input.page) || 1);
+  const categoryId = String(input.categoryId ?? '').trim();
+  // 与 zyfun 一致：未指定分类（推荐）走 homeVod，指定分类走 ac=videolist&t=&pg=。
+  if (!categoryId) return homeVideos(site, page, opts);
+  const { data, base } = await request(site, { ac: 'videolist', t: categoryId, pg: page }, opts);
+  const list = Array.isArray(data?.list) ? data.list : [];
+  if (!list.length) {
+    const message = failureMessage(data);
+    if (message) throw new Error(message);
+    return { items: [], page, hasMore: false, total: 0 };
+  }
+  const items = [];
+  for (const raw of list) {
+    const item = normalizeItem(raw, base);
+    if (item) items.push(item);
+    if (items.length >= 60) break;
+  }
+  const pageCount = Number(data?.pagecount ?? data?.page_count ?? page);
+  const hasMore = Number.isFinite(pageCount) ? page < pageCount && items.length > 0 : list.length >= 20;
+  const total = Number(data?.total ?? 0);
+  return { items, page: Number(data?.page) || page, hasMore, total: Number.isFinite(total) && total > 0 ? total : items.length };
 }
 
 function normalizeDetail(raw, base, fallbackId, rawTokens) {

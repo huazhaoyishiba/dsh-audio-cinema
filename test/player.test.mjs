@@ -108,6 +108,51 @@ test('播放器：初始化、搜索、追加分页与状态同步', async () =>
   stop();
 });
 
+test('播放器：输入即自动搜索，防抖、输入法组合与并发覆盖', async () => {
+  const { rpc, calls } = makeRpc();
+  const pending = [];
+  rpc.search = (input) => {
+    calls.push(['search', input]);
+    return new Promise((resolve) => pending.push({ input, resolve }));
+  };
+  const audio = fakeAudio();
+  const player = createPlayer({ rpc, audio });
+  const stop = player.bind();
+  await player.init();
+
+  player.setKeyword('周');
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  player.setKeyword('周杰', { autoSearch: false });
+  await new Promise((resolve) => setTimeout(resolve, 360));
+  assert.equal(pending.length, 0, '输入法组合期间和组合取消后不自动发请求');
+
+  player.setKeyword('周杰伦');
+  await new Promise((resolve) => setTimeout(resolve, 360));
+  assert.equal(pending.length, 1, '停止输入后自动搜索一次');
+  assert.equal(pending[0].input.keyword, '周杰伦');
+
+  player.setKeyword('周杰伦 夜曲');
+  await new Promise((resolve) => setTimeout(resolve, 360));
+  assert.equal(pending.length, 2, '前一次请求未返回时仍可发起新关键词搜索');
+  assert.equal(pending[1].input.keyword, '周杰伦 夜曲');
+
+  pending[1].resolve({ tracks: [trackA], page: 1, hasMore: false, keyword: '周杰伦 夜曲', sourceId: 'demo', provider: 'demo' });
+  await settle();
+  assert.equal(player.state.resultKeyword, '周杰伦 夜曲');
+  assert.deepEqual(player.state.result.map((item) => item.id), ['t1']);
+
+  pending[0].resolve({ tracks: [trackB], page: 1, hasMore: true, keyword: '周杰伦', sourceId: 'demo', provider: 'demo' });
+  await settle();
+  assert.equal(player.state.resultKeyword, '周杰伦 夜曲', '旧请求晚到不会覆盖新结果');
+  assert.deepEqual(player.state.result.map((item) => item.id), ['t1']);
+
+  player.setKeyword('');
+  assert.equal(player.state.resultKeyword, '');
+  assert.equal(player.state.result.length, 0);
+  assert.equal(player.state.searching, false);
+  stop();
+});
+
 test('播放器：播放队列、音频事件、歌词同步、切歌与收藏', async () => {
   const { rpc, calls, snapshot } = makeRpc();
   const audio = fakeAudio();
@@ -235,4 +280,68 @@ test('播放器：没有任何音源时进入音源页，搜索给出明确提�
   assert.equal(player.state.searching, false);
   assert.equal(player.state.result.length, 0);
   assert.equal(calls.some((call) => Array.isArray(call) && call[0] === 'search'), false, '没有音源时不发起搜索');
+});
+
+test('缓存加载失败时同曲只刷新一次，同时收到 error 和 play 拒绝也不会跳歌', async t => {
+  const { rpc, snapshot } = makeRpc();
+  const audio = fakeAudio();
+  const requests = [];
+  rpc.resolve = async input => {
+    requests.push(input);
+    return { url: STREAM, provider: 'kg', cached: true };
+  };
+  audio.play = async () => {
+    audio.emit('error');
+    throw new Error('media failed');
+  };
+  const player = createPlayer({ rpc, audio });
+  t.after(player.bind());
+  await player.init();
+  player.state.queue = [trackA, trackB];
+  await player.playAt(0);
+  await settle();
+  assert.deepEqual(requests, [{ track: trackA }, { track: trackA, refresh: true }]);
+  assert.equal(player.state.status, 'error');
+  assert.equal(player.state.queueIndex, 0);
+  assert.equal(player.state.toasts.length, 1);
+  assert.equal(snapshot.history.length, 0);
+});
+
+test('换源成功后保留原始队列与历史，连续失败只显示最近的播放提示', async t => {
+  const { rpc, snapshot } = makeRpc();
+  const audio = fakeAudio();
+  const player = createPlayer({ rpc, audio });
+  t.after(player.bind());
+  await player.init();
+  player.state.queue = [trackA, trackB];
+  rpc.resolve = async () => { throw new Error('酷我音乐 HTTP 404'); };
+  await player.playAt(0);
+  await player.playAt(1);
+  assert.equal(player.state.toasts.length, 1);
+  assert.match(player.state.toasts[0].text, /晴天.*404/);
+  rpc.resolve = async () => ({ url: STREAM, provider: 'kg' });
+  await player.playAt(0);
+  assert.equal(player.state.playbackProvider, 'kg');
+  assert.equal(player.state.toasts.length, 0);
+  assert.equal(snapshot.history[0].id, trackA.id);
+  assert.equal(player.state.queue[0].provider, 'demo');
+});
+
+test('换源等待期间切换到影视或清空队列，旧请求不得重新开始播放', async t => {
+  const { rpc } = makeRpc();
+  const audio = fakeAudio();
+  const player = createPlayer({ rpc, audio });
+  t.after(player.bind());
+  await player.init();
+  player.state.queue = [trackA];
+  for (const cancel of [player.pause, () => player.removeFromQueue(0)]) {
+    const pending = Promise.withResolvers();
+    rpc.resolve = () => pending.promise;
+    const job = player.playAt(0);
+    cancel();
+    pending.resolve({ url: STREAM });
+    await job;
+    assert.equal(audio.src, '');
+    assert.equal(player.state.status, 'idle');
+  }
 });

@@ -71,7 +71,7 @@ function cleanYear(value) {
 export async function listCategories(site, opts = {}) {
   let text;
   try { ({ text } = await requestText(site, { ac: 'class' }, opts)); }
-  catch { ({ text } = await requestText(site, { ac: 'list' }, opts)); }
+  catch { ({ text } = await requestText(site, {}, opts)); }
   const out = [];
   const re = /<ty\b([^>]*)>([\s\S]*?)<\/ty>/gi;
   let match;
@@ -110,6 +110,62 @@ export async function searchSite(site, keyword, page, opts = {}) {
   const hasMore = items.length > 0 && Number.isFinite(pageCount) && page < pageCount;
   const total = Number(attr(listAttrs, 'recordcount') || 0);
   return { items, page, hasMore, total: Number.isFinite(total) && total > 0 ? total : items.length };
+}
+
+/** 分类浏览 / 最近更新：ac=list[&t=分类][&pg=页码]，个别只认 ac=videolist 的站点自动回退。 */
+/** zyfun 的 homeVod：用 ac=class 的 <list> 当推荐/最新列表；缺海报时用 ac=detail 批量补全。 */
+async function homeVideos(site, page, opts) {
+  let result;
+  try { result = await requestText(site, page > 1 ? { ac: 'class', pg: page } : { ac: 'class' }, opts); }
+  catch { result = await requestText(site, page > 1 ? { ac: 'class', pg: page } : {}, opts); }
+  const listText = result.text;
+  let { text, base } = result;
+  let videos = parseVideos(text, base);
+  if (videos.length && !videos[0].poster) {
+    const ids = videos.map((video) => video.id).filter(Boolean).join(',');
+    if (ids) {
+      try {
+        const full = await requestText(site, { ac: 'detail', ids }, opts);
+        const filled = parseVideos(full.text, full.base);
+        if (filled.length) { text = full.text; base = full.base; videos = filled; }
+      } catch { /* 保持原列表 */ }
+    }
+  }
+  const items = videos
+    .filter((video) => video.id && video.name)
+    .slice(0, 60)
+    .map((video) => ({
+      id: video.id, name: video.name, poster: video.poster,
+      remarks: video.remarks, year: cleanYear(video.year), category: video.category,
+    }));
+  const listAttrs = listText.match(/<list\b([^>]*)>/i)?.[1] ?? '';
+  const pageCount = Number(attr(listAttrs, 'pagecount') || page);
+  const hasMore = items.length > 0 && Number.isFinite(pageCount) && page < pageCount;
+  const total = Number(attr(listAttrs, 'recordcount') || 0);
+  return { items, page: Number(attr(listAttrs, 'page')) || page, hasMore, total: Number.isFinite(total) && total > 0 ? total : items.length };
+}
+
+export async function browseSite(site, input = {}, opts = {}) {
+  const page = Math.max(1, Number(input.page) || 1);
+  const categoryId = String(input.categoryId ?? '').trim();
+  // 与 zyfun 一致：未指定分类（推荐）走 homeVod，指定分类走 ac=videolist&t=&pg=。
+  if (!categoryId) return homeVideos(site, page, opts);
+  let result;
+  try { result = await requestText(site, { ac: 'videolist', t: categoryId, pg: page }, opts); }
+  catch { result = await requestText(site, { ac: 'list', t: categoryId, pg: page }, opts); }
+  const videos = parseVideos(result.text, result.base);
+  const items = videos
+    .filter((video) => video.id && video.name)
+    .slice(0, 60)
+    .map((video) => ({
+      id: video.id, name: video.name, poster: video.poster,
+      remarks: video.remarks, year: cleanYear(video.year), category: video.category,
+    }));
+  const listAttrs = result.text.match(/<list\b([^>]*)>/i)?.[1] ?? '';
+  const pageCount = Number(attr(listAttrs, 'pagecount') || page);
+  const hasMore = items.length > 0 && Number.isFinite(pageCount) && page < pageCount;
+  const total = Number(attr(listAttrs, 'recordcount') || 0);
+  return { items, page: Number(attr(listAttrs, 'page')) || page, hasMore, total: Number.isFinite(total) && total > 0 ? total : items.length };
 }
 
 export async function detailSite(site, videoId, opts = {}) {

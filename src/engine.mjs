@@ -7,27 +7,15 @@ import { UpstreamError, upstreamText, upstreamJson } from './upstream.mjs';
 import { LxManager, looksLikeLxScript, parseLxMeta, lxSourceId, buildLxConfig } from './music/lx-runtime.mjs';
 import { searchLx, lxItemToTrack, LX_SEARCH_PROVIDERS } from './music/lx-sdk.mjs';
 import { fetchLxCover, fetchLxLyric } from './music/lx-media.mjs';
+import { createLxPlayback, pickQuality } from './music/lx-playback.mjs';
 
-const QUALITY_ORDER = ['128k', '320k', 'flac', 'flac24bit'];
+export { pickQuality };
 const MAX_TICKETS = 512;
 const MAX_FAVORITES = 500;
 const MAX_HISTORY = 200;
 
 export function trackKey(track) {
   return `${track.provider ?? ''}|${track.id}`;
-}
-
-export function pickQuality(requested, available) {
-  if (available.includes(requested)) return requested;
-  const wanted = QUALITY_ORDER.indexOf(requested);
-  if (wanted < 0) return available[0];
-  let best = available[0];
-  let bestDistance = Infinity;
-  for (const quality of available) {
-    const distance = Math.abs(QUALITY_ORDER.indexOf(quality) - wanted);
-    if (distance < bestDistance) { best = quality; bestDistance = distance; }
-  }
-  return best;
 }
 
 function defaultState() {
@@ -81,6 +69,8 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
   let initialized = null;
   const lxManager = lx ?? new LxManager({ fetchImpl, requestTimeoutMs: Math.max(timeoutMs, 30000) });
 
+  const playback = createLxPlayback({ manager: lxManager, fetchImpl, timeoutMs, now, streamTtlMs });
+
   const ensure = () => {
     if (!initialized) initialized = Promise.resolve(load()).then((raw) => { state = normalizeState(raw); });
     return initialized;
@@ -108,12 +98,13 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
     };
   }
 
-  function mutate(fn) {
+  function mutate(action, fn) {
     const run = queue.then(async () => {
       await ensure();
       const next = structuredClone(state);
       await fn(next);
       await save(next);
+      if (action.type === 'source.import' || action.type === 'source.remove') playback.clear();
       state = next;
       return snapshot();
     });
@@ -226,7 +217,7 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
 
     async dispatch(rawAction) {
       const action = parseAction(rawAction);
-      return mutate(async (next) => {
+      return mutate(action, async (next) => {
         switch (action.type) {
           case 'source.import': {
             let body;
@@ -343,42 +334,90 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
       return parseSearchResult(result);
     },
 
-    async resolveUrl(raw) {
+    /** 热门推荐：取网易云热歌榜（只用于首页展示；播放仍走当前 LX 音源的 wy 平台脚本解析）。 */
+    async recommend() {
+      await ensure();
+      const entry = state.sources.find((item) => item.config.id === state.activeSourceId) || null;
+      const config = entry?.config;
+      const empty = { tracks: [], page: 1, hasMore: false, keyword: '', sourceId: config?.id || '', provider: '' };
+      if (!config) return empty;
+      const providers = (config.providers || []).map((p) => p.id);
+      if (config.kind !== 'lx' || !providers.includes('wy')) return empty;
+      let payload;
+      try {
+        payload = await upstreamJson(fetchImpl, 'https://music.163.com/api/v6/playlist/detail?id=3778678&n=20', {
+          timeoutMs: Math.max(timeoutMs, 10000),
+          maxBytes: 2 * 1024 * 1024,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+            Referer: 'https://music.163.com/',
+            Accept: 'application/json, text/plain, */*',
+          },
+        });
+      } catch (error) {
+        throw new UpstreamError('热门推荐加载失败：' + (error instanceof Error ? error.message : '网络错误'));
+      }
+      const list = payload && payload.playlist && Array.isArray(payload.playlist.tracks) ? payload.playlist.tracks : [];
+      const tracks = [];
+      for (const song of list) {
+        if (!song || song.id === undefined || song.id === null || !song.name) continue;
+        const ar = Array.isArray(song.ar) ? song.ar : [];
+        const al = song.al || {};
+        const types = [];
+        const typeMap = {};
+        const add = (type, size) => { if (size) { types.push({ type, size: String(size) }); typeMap[type] = { size: String(size) }; } };
+        add('128k', song.l && song.l.size);
+        add('320k', song.h && song.h.size);
+        add('flac', song.sq && song.sq.size);
+        add('flac24bit', song.hr && song.hr.size);
+        const item = {
+          singer: ar.map((a) => a && a.name).filter(Boolean).join('、'),
+          name: song.name,
+          albumName: al.name || '',
+          albumId: al.id || '',
+          source: 'wy',
+          interval: Math.round((Number(song.dt) || 0) / 1000),
+          songmid: song.id,
+          img: al.picUrl || null,
+          lrc: null,
+          types,
+          _types: typeMap,
+          typeUrl: {},
+        };
+        const track = lxItemToTrack('wy', item, config.id);
+        if (track) tracks.push(track);
+        if (tracks.length >= 12) break;
+      }
+      return { tracks, page: 1, hasMore: false, keyword: '', sourceId: config.id, provider: 'wy' };
+    },
+
+    async resolveUrl(raw, { allowToggleSource = true } = {}) {
       const input = parseResolveInput(raw);
       await ensure();
-      const entry = pickSource(state, input.track, input.sourceId);
-      const config = entry.config;
+      const original = pickSource(state, input.track, input.sourceId).config;
+      const active = state.sources.find(item => item.config.id === state.activeSourceId)?.config;
+      // LX 曲库元数据属于音乐平台，换脚本后旧队列、收藏与历史也应使用当前脚本。
+      // 显式指定音源以及独立 JSON 源仍严格按原来源解析。
+      const fromLx = original.kind === 'lx' && (input.track.sourceId === original.id ||
+        (/^lx-[0-9a-f]{12}$/.test(input.track.sourceId) && input.track.raw?.source === input.track.provider));
+      const followActive = !input.sourceId && fromLx && active?.kind === 'lx';
+      const config = followActive ? active : original;
       const provider = input.track.provider || config.providers[0]?.id || '';
-      let available = Array.isArray(config.providerQualitys?.[provider]) && config.providerQualitys[provider].length > 0
-        ? config.providerQualitys[provider]
-        : config.qualitys;
-      if (config.kind === 'lx' && Array.isArray(input.track.raw?.types)) {
-        const songTypes = new Set(input.track.raw.types.map((item) => item?.type).filter((type) => QUALITYS.includes(type)));
-        const narrowed = available.filter((quality) => songTypes.has(quality));
-        if (narrowed.length > 0) available = narrowed;
+      if (!followActive && input.track.sourceId && input.track.sourceId !== config.id) {
+        throw new UpstreamError('歌曲不属于当前音源，请在原音源下播放');
       }
-      const quality = pickQuality(input.quality || state.settings.quality, available.length > 0 ? available : config.qualitys);
-      let resolved;
+      const requested = input.quality || state.settings.quality;
+      let quality, resolved, cacheEntry;
+      let cached = false;
       if (config.kind === 'lx') {
-        if (input.track.sourceId && input.track.sourceId !== config.id) throw new UpstreamError('歌曲不属于当前音源，请在原音源下播放');
-        if (!config.providers.some((item) => item.id === provider)) throw new UpstreamError(`音源「${config.name}」不支持平台：${provider}`);
-        await lxManager.ensure(config);
-        const musicInfo = input.track.raw && Object.keys(input.track.raw).length > 0 ? input.track.raw : null;
-        if (!musicInfo) throw new UpstreamError('歌曲缺少音源脚本所需的附加信息，请重新搜索后再播放');
-        let media;
-        try {
-          media = await lxManager.invoke(config.id, { source: provider, action: 'musicUrl', info: { type: quality, musicInfo } });
-        } catch (error) {
-          const reason = error && error.message ? error.message : '音源脚本未返回地址';
-          throw new UpstreamError(`播放地址解析失败（音源脚本或其依赖的解析服务可能已失效）：${reason}`);
-        }
-        if (typeof media !== 'string' || !/^https?:\/\//i.test(media)) throw new UpstreamError('音源脚本未返回可播放的地址');
-        let parsed;
-        try { parsed = new URL(media); } catch { throw new UpstreamError('音源脚本返回的播放地址无效'); }
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new UpstreamError('音源脚本返回的播放地址协议不受支持');
-        resolved = { url: parsed.toString(), headers: {} };
+        if (!LX_SEARCH_PROVIDERS.includes(provider)) throw new UpstreamError('不支持平台：' + provider);
+        const result = await playback.resolve(config, { ...input.track, provider }, requested, { refresh: input.refresh, allowToggleSource });
+        cacheEntry = result.entry;
+        cached = result.cached;
+        quality = cacheEntry.quality;
+        resolved = { url: cacheEntry.url, headers: {} };
       } else {
-        if (input.track.sourceId && input.track.sourceId !== config.id) throw new UpstreamError('歌曲不属于当前音源，请在原音源下播放');
+        quality = pickQuality(requested, config.qualitys);
         const vars = { ...input.track, ...(input.track.raw ?? {}), track: input.track, provider: input.track.provider || config.providers[0].id, quality, br: bitrateFor(config, quality) };
         const { url, options } = await requestFor(config, 'url', vars);
         const data = await upstreamJson(fetchImpl, url, options);
@@ -395,8 +434,8 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
       const expiry = now();
       for (const [key, ticket] of tickets) if (ticket.expiresAt <= expiry) tickets.delete(key);
       while (tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value);
-      tickets.set(id, { url: resolved.url, headers: resolved.headers, expiresAt: expiry + streamTtlMs });
-      return { url: `${STREAM_PREFIX}${id}`, quality, proxied: true };
+      tickets.set(id, { url: resolved.url, headers: resolved.headers, cacheEntry, expiresAt: expiry + streamTtlMs });
+      return { url: `${STREAM_PREFIX}${id}`, quality, proxied: true, ...(cacheEntry ? { provider: cacheEntry.provider, cached } : {}) };
     },
 
     async lyric(raw) {
@@ -460,6 +499,7 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
         upstream = await fetchImpl(ticket.url, { method: 'GET', headers, redirect: 'follow', signal });
       } catch (error) {
         if (signal?.aborted) return null;
+        playback.invalidate(ticket.cacheEntry);
         return { status: 502, headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: '音频上游连接失败，请稍后重试。' };
       }
       if (!upstream.ok && upstream.status !== 206) {
@@ -470,6 +510,7 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
           if (contentRange) out['Content-Range'] = contentRange;
           return { status: 416, headers: out, body: '请求的音频范围无效。' };
         }
+        playback.invalidate(ticket.cacheEntry);
         return { status: upstream.status === 404 ? 404 : 502, headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: upstream.status === 404 ? '音频资源不存在或已下架。' : `音频上游返回 HTTP ${upstream.status}。` };
       }
       const out = { 'Content-Type': upstream.headers.get('content-type') || 'audio/mpeg', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
@@ -488,6 +529,7 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
     /** 终止所有音源脚本 Worker 并清空流票据（插件卸载/进程退出时调用）。 */
     dispose() {
       lxManager.dispose();
+      playback.clear();
       tickets.clear();
     },
   };

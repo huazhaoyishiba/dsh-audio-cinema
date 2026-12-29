@@ -139,6 +139,9 @@ export class CinemaService extends TypertRemoteService {
   search(input) {
     return this.engine.search(input);
   }
+  recommend() {
+    return this.engine.recommend();
+  }
   resolve(input) {
     return this.engine.resolveUrl(input);
   }
@@ -153,6 +156,12 @@ export class CinemaService extends TypertRemoteService {
   }
   filmSearch(input) {
     return this.film.search(input);
+  }
+  filmHome() {
+    return this.film.home();
+  }
+  filmBrowse(input) {
+    return this.film.browse(input);
   }
   filmDetail(input) {
     return this.film.detail(input);

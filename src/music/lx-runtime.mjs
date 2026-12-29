@@ -3,7 +3,7 @@
 import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { QUALITYS } from '../protocol.mjs';
-import { readLimited } from '../upstream.mjs';
+import { readLimited, UpstreamError } from '../upstream.mjs';
 
 export const LX_PROVIDER_NAMES = {
   kw: '酷我音乐',
@@ -207,6 +207,7 @@ export class LxManager {
     const worker = new Worker(this.workerUrl);
     const inst = {
       id: null,
+      script,
       worker,
       pending: new Map(),
       http: new Map(),
@@ -278,7 +279,12 @@ export class LxManager {
         inst.pending.delete(message.id);
         clearTimeout(pending.timer);
         if (message.ok) pending.resolve(message.data);
-        else pending.reject(new Error(message.error || '音源脚本返回了错误'));
+        else {
+          const status = message.status || 0;
+          const details = /^(?:undefined|null|\[object Object\])?$/.test(message.error) ? '' : message.error;
+          const reason = [status && 'HTTP ' + status, details].filter(Boolean).join(' · ');
+          pending.reject(new UpstreamError(reason || '音源脚本未提供错误详情', { status }));
+        }
         return;
       }
       case 'http':
@@ -347,6 +353,7 @@ export class LxManager {
     inst.disposed = true;
     if (inst.id && this.instances.get(inst.id) === inst) this.instances.delete(inst.id);
     const error = new Error('音源已停用');
+    inst.settleReady(inst.rejectReady, error);
     for (const pending of inst.pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
     inst.pending.clear();
     for (const controller of inst.http.values()) controller.abort();
@@ -363,13 +370,14 @@ export class LxManager {
   /** 懒启动：已有存活实例直接复用；否则按已保存的脚本/能力重新初始化。 */
   async ensure(config) {
     const existing = this.instances.get(config.id);
-    if (existing && !existing.dead && existing.script === config.script) return existing;
-    if (existing) this.disposeInstance(existing);
+    if (existing && !existing.dead && existing.script === config.script) {
+      await existing.ready;
+      return existing;
+    }
+    // 先登记正在初始化的实例，避免并发解析两首歌曲时后启动的 Worker 终止前一个。
     const inst = this.create(config.script, lxInfoFromConfig(config));
-    inst.script = config.script;
-    inst.caps = config.caps ?? null;
-    await inst.ready;
     this.install(config.id, inst);
+    await inst.ready;
     return inst;
   }
 

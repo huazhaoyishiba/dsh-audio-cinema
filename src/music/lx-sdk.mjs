@@ -138,7 +138,7 @@ async function searchKw(keyword, page, limit, ctx) {
       typeUrl: {},
     });
   }
-  if (list.length > 0) await fillKwCovers(list, ctx);
+  if (ctx.covers && list.length > 0) await fillKwCovers(list, ctx);
   const total = parseInt(result.TOTAL, 10) || 0;
   return { list, total, allPage: Math.ceil(total / limit), limit };
 }
@@ -426,11 +426,11 @@ async function searchMg(keyword, page, limit, ctx) {
 }
 
 /** 平台曲库搜索；返回落雪结构的结果项（类型与 LX musicSdk 的 handleResult 输出一致）。 */
-export async function searchLx(provider, { keyword, page = 1, limit, fetchImpl = globalThis.fetch, timeoutMs = 15000, signal } = {}) {
+export async function searchLx(provider, { keyword, page = 1, limit, fetchImpl = globalThis.fetch, timeoutMs = 15000, signal, covers = true } = {}) {
   if (!LX_SEARCH_PROVIDERS.includes(provider)) throw new UpstreamError(`不支持的音乐平台：${provider}`);
   const size = Math.max(1, Math.min(100, Number(limit) || DEFAULT_LIMITS[provider]));
   const pageNo = Math.max(1, Number(page) || 1);
-  const ctx = { fetchImpl, timeoutMs, signal };
+  const ctx = { fetchImpl, timeoutMs, signal, covers };
   const cleanKeyword = String(keyword ?? '').trim();
   if (!cleanKeyword) throw new UpstreamError('请输入搜索关键词');
   switch (provider) {

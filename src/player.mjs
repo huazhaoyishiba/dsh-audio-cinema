@@ -50,6 +50,7 @@ export function createPlayer({ rpc, audio, storage = null }) {
     queueIndex: -1,
     status: 'idle', // idle | resolving | playing | paused | error
     error: '',
+    playbackProvider: '',
     position: 0,
     duration: 0,
     volume: 0.8,
@@ -64,9 +65,11 @@ export function createPlayer({ rpc, audio, storage = null }) {
     toasts: [],
   };
   let searchSeq = 0;
+  let searchTimer = null;
   let resolveSeq = 0;
   let lyricSeq = 0;
   let failStreak = 0;
+  let mediaRequest = null;
   let toastSeq = 0;
   let prefs = {};
 
@@ -90,9 +93,10 @@ export function createPlayer({ rpc, audio, storage = null }) {
     } catch { return {}; }
   }
 
-  function toast(text, kind = 'info') {
+  function toast(text, kind = 'info', group = '') {
     const id = ++toastSeq;
-    state.toasts = [...state.toasts.slice(-2), { id, text, kind }];
+    if (group) state.toasts = state.toasts.filter(item => item.group !== group);
+    state.toasts = [...state.toasts.slice(-2), { id, text, kind, group }];
     emit();
     setTimeout(() => {
       state.toasts = state.toasts.filter((item) => item.id !== id);
@@ -198,58 +202,72 @@ export function createPlayer({ rpc, audio, storage = null }) {
     state.lyrics.current = index;
   }
 
-  async function playAt(index, { auto = false } = {}) {
+  function playbackFailed(seq, message, auto) {
+    if (seq !== resolveSeq || state.status === 'error') return;
+    mediaRequest = null;
+    failStreak += 1;
+    set({ status: 'error', error: message });
+    toast('《' + currentTrack().title + '》' + message, 'error', 'playback');
+    // 手动选曲失败时留在本曲。连续播放遇到限流或连续失败时停止自动推进。
+    if (!auto || state.queue.length < 2 || failStreak >= 2 || /请求过于频繁/.test(message)) return;
+    const timer = setTimeout(() => {
+      if (seq === resolveSeq && state.status === 'error') playAt(nextIndexByMode(false), { auto: true });
+    }, 1400);
+    timer.unref?.();
+  }
+
+  function mediaFailed(request, error) {
+    if (!request || request !== mediaRequest || request.seq !== resolveSeq) return;
+    if (error?.name === 'AbortError') return;
+    if (error?.name === 'NotAllowedError') {
+      playbackFailed(request.seq, '浏览器阻止了自动播放，请点击播放按钮', false);
+    } else if (request.cached) {
+      // 一个加载失败可能同时触发 audio.error 和 play() 拒绝。新序号使旧回调失效。
+      return playAt(state.queueIndex, { auto: request.auto, refresh: true });
+    } else {
+      playbackFailed(request.seq, '音频加载失败，请检查音源或网络', request.auto);
+    }
+  }
+
+  async function playAt(index, { auto = false, refresh = false } = {}) {
     const track = state.queue[index];
     if (!track) return;
-    state.queueIndex = index;
     const seq = ++resolveSeq;
+    mediaRequest = null;
+    audio.pause();
+    state.queueIndex = index;
     state.status = 'resolving';
     state.error = '';
+    state.playbackProvider = '';
     state.position = 0;
     state.duration = Number(track.duration) || 0;
+    state.toasts = state.toasts.filter(item => item.group !== 'playback');
     resetLyrics();
     persist();
     emit();
+    let resolved;
     try {
-      const resolved = await rpc.resolve({ track });
-      if (seq !== resolveSeq) return;
+      resolved = await rpc.resolve(refresh ? { track, refresh: true } : { track });
+    } catch (error) {
+      playbackFailed(seq, errorText(error), auto);
+      return;
+    }
+    if (seq !== resolveSeq) return;
+    const request = { seq, auto, cached: !refresh && resolved.cached === true };
+    mediaRequest = request;
+    state.playbackProvider = resolved.provider || track.provider;
+    try {
       audio.src = resolved.url;
       audio.currentTime = 0;
       audio.volume = state.volume;
       audio.muted = state.muted;
-      loadLyric(track, seq).catch(() => {});
-      recordHistory(track);
-      const played = audio.play();
-      if (played && typeof played.catch === 'function') {
-        await played.catch((error) => {
-          if (seq !== resolveSeq) return;
-          if (error && error.name === 'AbortError') return;
-          failStreak += 1;
-          set({ status: 'error', error: error && error.name === 'NotAllowedError' ? '浏览器阻止了自动播放，请点击播放按钮' : '无法开始播放，请检查音频是否可用' });
-          scheduleAutoSkip();
-        });
-      }
+      await audio.play();
     } catch (error) {
-      if (seq !== resolveSeq) return;
-      failStreak += 1;
-      set({ status: 'error', error: errorText(error) });
-      toast(`《${track.title}》播放失败：${errorText(error)}`, 'error');
-      scheduleAutoSkip(auto);
+      return mediaFailed(request, error);
     }
-  }
-
-  function scheduleAutoSkip(manual = false) {
-    const count = state.queue.length;
-    if (count <= 1) return;
-    if (manual) return;
-    if (failStreak >= count) { failStreak = 0; return; }
-    const nextIndex = nextIndexByMode(false);
-    if (nextIndex === state.queueIndex) return;
-    const timer = setTimeout(() => {
-      if (state.status !== 'error') return;
-      playAt(nextIndex, { auto: true });
-    }, 1400);
-    if (timer && typeof timer.unref === 'function') timer.unref();
+    if (mediaRequest !== request) return;
+    recordHistory(track);
+    loadLyric(track, seq).catch(() => {});
   }
 
   function recordHistory(track) {
@@ -283,6 +301,11 @@ export function createPlayer({ rpc, audio, storage = null }) {
 
   /** 只暂停音频，不改队列（切到影视播放时调用；回来后点播放即可续播）。 */
   function pause() {
+    if (state.status === 'resolving' || state.status === 'error') {
+      resolveSeq += 1;
+      mediaRequest = null;
+      if (state.status === 'resolving') set({ status: 'idle' });
+    }
     try { if (audio && !audio.paused) audio.pause(); } catch { /* 忽略 */ }
   }
 
@@ -359,11 +382,36 @@ export function createPlayer({ rpc, audio, storage = null }) {
 
   // ---- 搜索与音源 ----
 
+  function clearSearchTimer() {
+    if (searchTimer !== null) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+  }
+
+  function scheduleSearch(delay = 320) {
+    clearSearchTimer();
+    if (!state.keyword.trim()) {
+      search();
+      return;
+    }
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      search();
+    }, delay);
+  }
+
   async function search({ append = false } = {}) {
+    if (!append) clearSearchTimer();
     const keyword = state.keyword.trim();
-    if (!keyword) { set({ result: [], resultKeyword: '', resultHasMore: false, resultPage: 0, searchError: '' }); return; }
+    if (!keyword) {
+      searchSeq += 1;
+      set({ result: [], resultKeyword: '', resultHasMore: false, resultPage: 0, searchError: '', searching: false });
+      return;
+    }
     const active = state.snapshot?.sources.find((item) => item.id === state.snapshot.activeSourceId);
     if (!active) {
+      searchSeq += 1;
       state.searching = false;
       state.result = [];
       state.resultKeyword = '';
@@ -372,8 +420,8 @@ export function createPlayer({ rpc, audio, storage = null }) {
       emit();
       return;
     }
-    if (state.searching) return;
     if (append && (!state.resultHasMore || state.searching)) return;
+    if (append && keyword !== state.resultKeyword) return;
     const seq = ++searchSeq;
     const page = append ? state.resultPage + 1 : 1;
     state.searching = true;
@@ -400,15 +448,21 @@ export function createPlayer({ rpc, audio, storage = null }) {
   }
 
   function cancelSearch() {
+    clearSearchTimer();
     searchSeq += 1;
     state.searching = false;
     emit();
   }
 
-  function setKeyword(keyword) {
+  function setKeyword(keyword, { autoSearch = true } = {}) {
     state.keyword = String(keyword ?? '');
     if (state.searchError) state.searchError = '';
     emit();
+    if (!autoSearch) {
+      clearSearchTimer();
+      return;
+    }
+    scheduleSearch();
   }
 
   function setProvider(provider) {
@@ -511,22 +565,17 @@ export function createPlayer({ rpc, audio, storage = null }) {
     emit();
   };
   const onMeta = () => { if (Number.isFinite(audio.duration) && audio.duration > 0) { state.duration = audio.duration; emit(); } };
-  const onPlaying = () => { failStreak = 0; set({ status: 'playing', error: '' }); };
+  const onPlaying = () => { if (!mediaRequest) return; failStreak = 0; set({ status: 'playing', error: '' }); };
   const onPause = () => { if (state.status === 'playing') set({ status: 'paused' }); };
   const onWaiting = () => { /* 缓冲中：保持现有状态 */ };
   const onEnded = () => {
+    if (!mediaRequest) return;
     if (state.mode === 'single') { audio.currentTime = 0; const played = audio.play(); if (played && played.catch) played.catch(() => {}); return; }
     if (!state.queue.length) { set({ status: 'paused', position: state.duration }); return; }
     const index = nextIndexByMode(true);
     playAt(index, { auto: true });
   };
-  const onError = () => {
-    if (!audio.src || state.status === 'idle') return;
-    if (!currentTrack()) return;
-    failStreak += 1;
-    set({ status: 'error', error: '音频加载失败，可能已失效或网络异常' });
-    scheduleAutoSkip();
-  };
+  const onError = () => { if (audio.src) mediaFailed(mediaRequest, audio.error); };
   const onVolume = () => { state.muted = audio.muted; emit(); };
 
   const bound = { timeupdate: onTime, loadedmetadata: onMeta, durationchange: onMeta, playing: onPlaying, pause: onPause, waiting: onWaiting, ended: onEnded, error: onError, volumechange: onVolume };
@@ -552,6 +601,7 @@ export function createPlayer({ rpc, audio, storage = null }) {
     const removingCurrent = index === state.queueIndex;
     state.queue = state.queue.filter((_, i) => i !== index);
     if (!state.queue.length) {
+      resolveSeq += 1; mediaRequest = null;
       audio.pause(); audio.removeAttribute?.('src'); if (audio.load) audio.load();
       state.queueIndex = -1; state.status = 'idle'; state.position = 0; state.duration = 0; resetLyrics();
     } else if (index < state.queueIndex) state.queueIndex -= 1;

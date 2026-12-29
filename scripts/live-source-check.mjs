@@ -215,7 +215,8 @@ export async function runLiveSmoke(options, io = process.stdout) {
           sourceReport.attempts.push(attempt);
           let controller;
           try {
-            const resolved = await engine.resolveUrl({ track, quality: options.quality });
+            // 逐平台诊断时，不能把其他平台的换源成功记到当前平台。
+            const resolved = await engine.resolveUrl({ track, quality: options.quality, refresh: true }, { allowToggleSource: false });
             if (!resolved?.proxied || typeof resolved.url !== 'string' || !resolved.url.startsWith(STREAM_PREFIX)) {
               throw new Error('引擎没有返回受保护的音频流地址');
             }
