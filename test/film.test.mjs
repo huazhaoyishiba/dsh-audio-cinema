@@ -307,6 +307,16 @@ test('影视引擎：导入、搜索聚合、详情、播放代理与持久化',
   assert.match(byName['脚本源'].unsupportedReason, /T3 DRPY/);
   assert.equal(imported.state.settings.currentSiteId, byName['T1源'].id, '默认选中第一个可用站点');
 
+  // 切换当前站点后，首页推荐跟随新站点
+  const homeT1 = await film.home();
+  assert.equal(homeT1.siteName, 'T1源');
+  assert.deepEqual(homeT1.items.map((item) => item.name), ['测试影片']);
+  await film.dispatch({ type: 'settings.update', settings: { currentSiteId: byName['T0源'].id } });
+  const homeT0 = await film.home();
+  assert.equal(homeT0.siteName, 'T0源');
+  assert.deepEqual(homeT0.items.map((item) => item.name), ['XML 影片']);
+  await film.dispatch({ type: 'settings.update', settings: { currentSiteId: byName['T1源'].id } });
+
   await assert.rejects(film.dispatch({ type: 'source.toggle', id: byName['脚本源'].id, enabled: true }), /暂不支持/);
 
   // 单站搜索

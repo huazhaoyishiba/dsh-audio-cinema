@@ -41,6 +41,35 @@ const AF_ICONS = {
 const SEARCH_SCOPES = [{ id: 'site', name: '当前站点' }, { id: 'all', name: '全部启用站点' }];
 const EMPTY_SNAPSHOT = { sources: [], history: [], favorites: [], settings: { scope: 'site', currentSiteId: null }, limits: {} };
 
+/** 合并影视搜索下一页结果：同一站点按影片 ID 去重追加，其它站点保持不变。 */
+function mergeFilmSearchResult(prev, next, nextPage) {
+  if (!prev) return next;
+  const nextGroups = Array.isArray(next?.groups) ? next.groups : [];
+  const bySite = new Map(nextGroups.map((group) => [String(group.siteId ?? ''), group]));
+  const seenSites = new Set();
+  const groups = (Array.isArray(prev.groups) ? prev.groups : []).map((group) => {
+    const key = String(group.siteId ?? '');
+    seenSites.add(key);
+    const incoming = bySite.get(key);
+    if (!incoming) return { ...group, hasMore: false };
+    if (!incoming.ok) return { ...group, hasMore: false, error: incoming.error || group.error };
+    const seen = new Set((group.items || []).map((item) => String(item.id)));
+    const items = [
+      ...(group.items || []),
+      ...((incoming.items || []).filter((item) => !seen.has(String(item.id)))),
+    ];
+    return { ...group, ...incoming, items, hasMore: !!incoming.hasMore, page: incoming.page ?? group.page };
+  });
+  for (const group of nextGroups) {
+    if (!seenSites.has(String(group.siteId ?? ''))) groups.push(group);
+  }
+  return {
+    ...prev, ...next, groups,
+    total: groups.reduce((sum, group) => sum + ((group.items && group.items.length) || 0), 0),
+    page: Number(next?.page) || nextPage,
+  };
+}
+
 function AfIcon({ name, size = 18 }) {
   const glyph = AF_ICONS[name] ?? '';
   const html = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyph}</svg>`;
@@ -126,7 +155,7 @@ function ScrollMore({ hasMore, loading, itemCount, onLoad }) {
     if (!hasMore) return undefined;
     const sentinel = sentinelRef.current;
     if (!sentinel) return undefined;
-    const root = (typeof sentinel.closest === 'function' && sentinel.closest('.af-view')) || null;
+    const root = (typeof sentinel.closest === 'function' && (sentinel.closest('.af-home-scroll') || sentinel.closest('.af-view'))) || null;
     const check = () => {
       const live = liveRef.current;
       if (!live.hasMore || live.loading) return;
@@ -154,15 +183,42 @@ function ScrollMore({ hasMore, loading, itemCount, onLoad }) {
       : h('span', { className: 'af-more-hint' }, '继续向下滚动加载更多'));
 }
 
-/** 影视首页：当前站点的分类 + 最近更新，点卡片直接进详情；加载失败时可重试。 */
-function FilmHome({ rpc, onOpen }) {
+/** 影视首页主分类标签栏；memo 化，切换子分类或刷新列表时不重渲染。 */
+const FilmTopTabs = React.memo(function FilmTopTabs({ topCategories, parentId, recommendActive, onSelectRecommend, onSelectTop }) {
+  return h('div', { className: 'af-cat-tabs', role: 'group', 'aria-label': '影视分类' },
+    h('button', {
+      type: 'button', className: `af-cat-tab${recommendActive ? ' is-active' : ''}`,
+      onClick: onSelectRecommend,
+    }, '推荐'),
+    topCategories.map((c) => h('button', {
+      key: c.id, type: 'button', className: `af-cat-tab${String(parentId) === String(c.id) ? ' is-active' : ''}`,
+      onClick: () => onSelectTop(c),
+    }, c.name)));
+});
+
+/** 子分类紧凑筛选条；只在父分类或子分类变化时更新，列表加载时保持挂载。 */
+const FilmSubTabs = React.memo(function FilmSubTabs({ children, categoryId, label, onSelectChild }) {
+  if (!children.length) return null;
+  return h('div', { className: 'af-subcats' },
+    h('span', { className: 'af-subcats-label' }, '子分类'),
+    h('div', { className: 'af-subcat-row', role: 'group', 'aria-label': `${label}子分类` }, children.map((c) => h('button', {
+      key: c.id, type: 'button', className: `af-subcat-chip${String(categoryId) === String(c.id) ? ' is-active' : ''}`,
+      onClick: () => onSelectChild(c),
+    }, c.name))));
+});
+
+/** 影视首页：当前站点的分类 + 最近更新，点卡片直接进详情；站点切换或加载失败时重新拉取。 */
+function FilmHome({ rpc, onOpen, siteId = '' }) {
   const [home, setHome] = React.useState({ loading: true, error: '', siteId: '', siteName: '', categories: [], items: [], page: 1, hasMore: false, total: 0, categoryId: '', categoryName: '', parentId: '' });
   const [busyMore, setBusyMore] = React.useState(false);
+  const [reloadToken, setReloadToken] = React.useState(0);
   const seqRef = React.useRef(0);
   const busyRef = React.useRef(false);
+  const scrollRef = React.useRef(null);
   React.useEffect(() => {
     let alive = true;
     const seq = ++seqRef.current;
+    setHome((prev) => ({ ...prev, loading: true, error: '', siteId: '', siteName: '', categories: [], items: [], page: 1, hasMore: false, total: 0, categoryId: '', categoryName: '', parentId: '' }));
     if (!rpc || typeof rpc.filmHome !== 'function') { setHome((prev) => ({ ...prev, loading: false })); return undefined; }
     Promise.resolve().then(() => rpc.filmHome()).then((result) => {
       if (!alive || seq !== seqRef.current) return;
@@ -178,11 +234,15 @@ function FilmHome({ rpc, onOpen }) {
       setHome((prev) => ({ ...prev, loading: false, error: (error && error.message) || '加载失败' }));
     });
     return () => { alive = false; };
-  }, [rpc]);
+  }, [rpc, siteId, reloadToken]);
 
   const handleOpen = React.useCallback((item) => {
     if (onOpen && item) onOpen(home.siteId, item.id);
   }, [onOpen, home.siteId]);
+
+  const scrollHomeTop = () => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  };
 
   const browse = (opts = {}) => {
     if (!home.siteId || !rpc || typeof rpc.filmBrowse !== 'function') return;
@@ -197,7 +257,8 @@ function FilmHome({ rpc, onOpen }) {
     else {
       busyRef.current = false;
       setBusyMore(false);
-      setHome((prev) => ({ ...prev, loading: true, error: '', items: [], page: 1, hasMore: false, categoryId, categoryName, parentId }));
+      scrollHomeTop();
+      setHome((prev) => ({ ...prev, loading: true, error: '', items: [], page: 1, hasMore: false, total: 0, categoryId, categoryName, parentId }));
     }
     Promise.resolve().then(() => rpc.filmBrowse({ siteId: home.siteId, categoryId, page })).then((result) => {
       if (seq !== seqRef.current) return;
@@ -208,6 +269,10 @@ function FilmHome({ rpc, onOpen }) {
         const merged = append ? [...prev.items, ...items.filter((item) => !prev.items.some((old) => old.id === item.id))] : items;
         return { ...prev, loading: false, error: '', items: merged, page: Number(result?.page) || page, hasMore: result?.hasMore === true, total: Number(result?.total) || prev.total };
       });
+      if (!append) {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(scrollHomeTop);
+        else scrollHomeTop();
+      }
     }).catch((error) => {
       if (seq !== seqRef.current) return;
       busyRef.current = false;
@@ -216,49 +281,87 @@ function FilmHome({ rpc, onOpen }) {
     });
   };
 
-  const topCategories = home.categories.filter((c) => !c.parent || String(c.parent) === '0');
-  const children = home.parentId ? home.categories.filter((c) => String(c.parent) === String(home.parentId)) : [];
+  const browseRef = React.useRef(null);
+  browseRef.current = browse;
+  const categoriesRef = React.useRef(home.categories);
+  categoriesRef.current = home.categories;
+  const parentIdRef = React.useRef(home.parentId);
+  parentIdRef.current = home.parentId;
 
-  if (home.loading) {
+  const selectRecommend = React.useCallback(() => {
+    if (browseRef.current) browseRef.current({ page: 1, categoryId: '', categoryName: '', parentId: '' });
+  }, []);
+  const selectTop = React.useCallback((category) => {
+    if (!browseRef.current || !category) return;
+    const kids = (categoriesRef.current || []).filter((item) => String(item.parent) === String(category.id));
+    const target = kids[0] || category;
+    browseRef.current({
+      page: 1, categoryId: String(target.id), categoryName: target.name, parentId: String(category.id),
+    });
+  }, []);
+  const selectChild = React.useCallback((child) => {
+    if (!browseRef.current || !child) return;
+    browseRef.current({
+      page: 1, categoryId: String(child.id), categoryName: child.name,
+      parentId: String(child.parent ?? parentIdRef.current ?? ''),
+    });
+  }, []);
+
+  const topCategories = React.useMemo(
+    () => home.categories.filter((c) => !c.parent || String(c.parent) === '0'),
+    [home.categories],
+  );
+  const children = React.useMemo(
+    () => (home.parentId ? home.categories.filter((c) => String(c.parent) === String(home.parentId)) : []),
+    [home.categories, home.parentId],
+  );
+  const parentName = React.useMemo(
+    () => topCategories.find((c) => String(c.id) === String(home.parentId))?.name || '',
+    [topCategories, home.parentId],
+  );
+  const hasHomeShell = !!home.siteId && home.categories.length > 0;
+
+  if (home.loading && !hasHomeShell) {
     return h('div', { className: 'af-home' },
       h('div', { className: 'af-home-state' }, h('span', { className: 'af-spinner' }), h('span', null, '正在加载影视推荐…')));
   }
-  if (home.error && !home.items.length) {
+  if (home.error && !home.items.length && !hasHomeShell) {
     return h('div', { className: 'af-home' },
       h('div', { className: 'af-home-error' }, h(AfIcon, { name: 'info', size: 15 }),
         h('span', null, '暂时无法加载影视推荐：' + home.error),
-        h('button', { className: 'af-btn is-ghost is-sm', type: 'button', onClick: () => browse({ page: 1 }) }, '重试')));
+        h('button', { className: 'af-btn is-ghost is-sm', type: 'button', onClick: () => setReloadToken((n) => n + 1) }, '重试')));
   }
   if (!home.siteId) return null;
   return h('div', { className: 'af-home' },
-    h('div', { className: 'af-home-body' },
-      topCategories.length ? h('div', { className: 'af-home-cats' },
-        h('div', { className: 'af-cat-row' },
-          h('button', {
-            type: 'button', className: `af-cat-chip${!home.parentId && !home.categoryId ? ' is-active' : ''}`,
-            onClick: () => browse({ page: 1, categoryId: '', categoryName: '', parentId: '' }),
-          }, '推荐'),
-          topCategories.map((c) => h('button', {
-            key: c.id, type: 'button', className: `af-cat-chip${String(home.parentId) === String(c.id) ? ' is-active' : ''}`,
-            onClick: () => browse({ page: 1, categoryId: String(c.id), categoryName: c.name, parentId: String(c.id) }),
-          }, c.name))),
-        children.length ? h('div', { className: 'af-cat-row is-sub' }, children.map((c) => h('button', {
-          key: c.id, type: 'button', className: `af-cat-chip is-sub${String(home.categoryId) === String(c.id) ? ' is-active' : ''}`,
-          onClick: () => browse({ page: 1, categoryId: String(c.id), categoryName: c.name, parentId: home.parentId }),
-        }, c.name))) : null) : null,
-      h('div', { className: 'af-home-head' },
-        h('span', { className: 'af-home-title' }, home.categoryName ? home.categoryName : '推荐'),
-        h('span', { className: 'af-home-sub' }, `${home.siteName} · 共 ${home.total} 部`)),
-      home.items.length
-        ? h('div', { className: 'af-grid' }, home.items.map((item, index) => h(FilmCard, {
-          key: item.id ?? index, item, onOpen: handleOpen,
-        })))
-        : h('div', { className: 'af-group-empty' }, '这个分类暂时没有影片'),
-      home.error && home.items.length ? h('div', { className: 'af-home-error is-inline' }, h('span', null, '加载更多失败：' + home.error)) : null,
-      h(ScrollMore, {
+    topCategories.length ? h('div', { className: 'af-home-cats' },
+      h(FilmTopTabs, {
+        topCategories, parentId: home.parentId, recommendActive: !home.parentId && !home.categoryId,
+        onSelectRecommend: selectRecommend, onSelectTop: selectTop,
+      }),
+      h(FilmSubTabs, {
+        children, categoryId: home.categoryId, label: parentName || home.categoryName || '当前分类',
+        onSelectChild: selectChild,
+      })) : null,
+    h('div', { className: 'af-home-scroll', ref: scrollRef },
+      h('div', { className: 'af-home-body' },
+      home.loading
+        ? h('div', { className: 'af-home-state' }, h('span', { className: 'af-spinner' }), h('span', null, `正在加载「${home.categoryName || '推荐'}」…`))
+        : home.error && !home.items.length
+          ? h('div', { className: 'af-home-error' }, h(AfIcon, { name: 'info', size: 15 }),
+            h('span', null, '暂时无法加载这个分类：' + home.error),
+            h('button', { className: 'af-btn is-ghost is-sm', type: 'button', onClick: () => browse({ page: 1 }) }, '重试'))
+          : home.items.length
+            ? h('div', { className: 'af-grid' }, home.items.map((item, index) => h(FilmCard, {
+              key: item.id ?? index, item, onOpen: handleOpen,
+            })))
+            : h('div', { className: 'af-group-empty' }, '这个分类暂时没有影片'),
+      !home.loading && home.error && home.items.length
+        ? h('div', { className: 'af-home-error is-inline' }, h('span', null, '加载更多失败：' + home.error))
+        : null,
+      !home.loading ? h(ScrollMore, {
         hasMore: home.hasMore && !home.error, loading: busyMore, itemCount: home.items.length,
         onLoad: () => browse({ page: home.page + 1, append: true }),
-      })));
+      }) : null)));
 }
 
 export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = false, onOpenSettings }) {
@@ -271,6 +374,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   const [keyword, setKeyword] = React.useState('');
   const [keywordInput, setKeywordInput] = React.useState('');
   const [searching, setSearching] = React.useState(false);
+  const [searchingMore, setSearchingMore] = React.useState(false);
   const [searchError, setSearchError] = React.useState('');
   const [searchResult, setSearchResult] = React.useState(null);
   const [page, setPage] = React.useState(1);
@@ -317,6 +421,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   const pendingResumeRef = React.useRef(0);
   const lastSavedAtRef = React.useRef(-100);
   const searchSeqRef = React.useRef(0);
+  const searchingMoreRef = React.useRef(false);
   const playSeqRef = React.useRef(0);
   const confirmTimerRef = React.useRef(null);
   const confirmClearTimerRef = React.useRef(null);
@@ -669,29 +774,52 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   };
 
   // ── 搜索与详情 ─────────────────────────────────────────────
-  async function runSearch(nextPage, rawKeyword) {
-    const nextKeyword = (rawKeyword !== undefined ? rawKeyword : keywordInput).trim();
+  async function runSearch(nextPage, rawKeyword, opts = {}) {
+    const append = !!opts.append;
+    if (append && (searching || searchingMoreRef.current)) return;
+    const baseKeyword = append ? keyword : (rawKeyword !== undefined ? rawKeyword : keywordInput);
+    const nextKeyword = String(baseKeyword ?? '').trim();
     if (!nextKeyword) {
       toast('请输入搜索关键词', 'warn');
       if (searchInputRef.current) searchInputRef.current.focus();
       return;
     }
     if (rawKeyword !== undefined) setKeywordInput(rawKeyword);
-    setKeyword(nextKeyword);
+    if (!append) setKeyword(nextKeyword);
     setView('search');
-    setSearching(true);
     setSearchError('');
-    setSearchResult(null);
+    if (append) {
+      searchingMoreRef.current = true;
+      setSearchingMore(true);
+    } else {
+      searchingMoreRef.current = false;
+      setSearchingMore(false);
+      setSearching(true);
+      setSearchResult(null);
+    }
     setPage(nextPage);
     const seq = ++searchSeqRef.current;
     try {
       const result = await rpc.filmSearch({ keyword: nextKeyword, scope, page: nextPage });
       if (seq !== searchSeqRef.current || !mountedRef.current) return;
-      setSearchResult(result);
+      if (append) setSearchResult((prev) => mergeFilmSearchResult(prev, result, nextPage));
+      else setSearchResult(result);
     } catch (error) {
       if (seq !== searchSeqRef.current || !mountedRef.current) return;
-      setSearchError(afErr(error));
+      if (append) {
+        toast(afErr(error), 'error');
+        setSearchResult((prev) => (prev ? {
+          ...prev,
+          groups: (prev.groups || []).map((group) => ({ ...group, hasMore: false })),
+        } : prev));
+      } else {
+        setSearchError(afErr(error));
+      }
     } finally {
+      if (append && seq === searchSeqRef.current) {
+        searchingMoreRef.current = false;
+        if (mountedRef.current) setSearchingMore(false);
+      }
       if (seq === searchSeqRef.current && mountedRef.current) setSearching(false);
     }
   }
@@ -739,7 +867,17 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
     if (busyKeyRef.current) return;
     setBusyKey(`cur:${site.id}`);
     const ok = await act({ type: 'settings.update', settings: { currentSiteId: site.id } }, { silent: true });
-    if (ok) toast(`已切换到「${site.name}」`);
+    if (ok) {
+      searchSeqRef.current += 1;
+      setSearching(false);
+      setSearchResult(null);
+      setSearchError('');
+      setKeyword('');
+      setKeywordInput('');
+      setPage(1);
+      setView('search');
+      toast(`已切换到「${site.name}」，正在加载新首页推荐`);
+    }
     setBusyKey('');
   }
 
@@ -907,17 +1045,13 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
         });
       }
       return h(FilmHome, {
-        rpc, onOpen: openDetail,
+        rpc, onOpen: openDetail, siteId: currentSite?.id || '',
       });
     }
     const result = searchResult;
     const groups = Array.isArray(result.groups) ? result.groups : [];
-    const head = h('div', { className: 'af-result-head' },
-      h('div', { className: 'af-result-summary' },
-        h('strong', null, `「${result.keyword}」`), ` 共 ${result.total ?? 0} 条结果`,
-        h('span', { className: 'af-result-time' }, `用时 ${result.tookMs ?? 0} ms · 第 ${page} 页`)));
     if (!result.total) {
-      return h('div', { className: 'af-search-result' }, head,
+      return h('div', { className: 'af-search-result' },
         h(EmptyState, {
           icon: 'search', title: '没有找到相关影片',
           text: `站点里暂时搜不到「${result.keyword}」。换个关键词或减少错别字再试试，也可以切到「全部启用站点」扩大范围。`,
@@ -925,10 +1059,6 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
         }));
     }
     const sections = groups.filter((group) => group && typeof group === 'object').map((group, gi) => {
-      const header = h('div', { className: 'af-group-head' },
-        h('span', { className: 'af-group-name' }, group.siteName || '未知站点'),
-        h('span', { className: 'af-badge' }, group.adapter || ''),
-        h('span', { className: 'af-group-count' }, group.ok ? `${(group.items && group.items.length) ?? 0} 条` : '请求失败'));
       let body;
       if (!group.ok) {
         body = h('div', { className: 'af-group-error' }, h(AfIcon, { name: 'info', size: 15 }), h('span', null, `该站点暂时无法搜索：${group.error || '未知错误'}`));
@@ -944,13 +1074,14 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
         h('span', { className: 'af-card-title' }, item.name),
         h('span', { className: 'af-card-meta' }, [item.year, item.category].filter(Boolean).join(' · ') || '影片'))));
       }
-      return h('section', { key: group.siteId ?? `group-${gi}`, className: 'af-group' }, header, body);
+      return h('section', { key: group.siteId ?? `group-${gi}`, className: 'af-group' }, body);
     });
     const anyMore = groups.some((group) => group.ok && group.hasMore);
-    const pager = h(React.Fragment, null,
-      page > 1 ? h('button', { className: 'af-btn is-ghost', type: 'button', onClick: () => runSearch(page - 1) }, h(AfIcon, { name: 'back', size: 16 }), h('span', null, '上一页')) : null,
-      anyMore ? h('button', { className: 'af-btn is-primary', type: 'button', onClick: () => runSearch(page + 1) }, h('span', null, '下一页')) : null);
-    return h('div', { className: 'af-search-result' }, head, sections, page > 1 || anyMore ? h('div', { className: 'af-pager' }, pager) : null);
+    return h('div', { className: 'af-search-result' }, sections,
+      h(ScrollMore, {
+        hasMore: anyMore, loading: searchingMore, itemCount: result.total || 0,
+        onLoad: () => runSearch(page + 1, undefined, { append: true }),
+      }));
   }
 
   function renderDetail() {
@@ -1123,6 +1254,8 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
 
   const stageVisible = stageOpen && !!playing;
   const nowShow = !!playing && !stageOpen;
+  const homeVisible = view === 'search' && !searching && !searchError && !searchResult
+    && !loading && !fatal && snap.sources.some((site) => site.supported);
 
   // ── zyfun 风格自定义播放控制（快进/快退、清晰度/线路、倍速、音量、全屏）──
   const setStageMenu = (next) => {
@@ -1318,7 +1451,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
         inputRef: searchInputRef, onSearch: () => runSearch(1),
         scopes: SEARCH_SCOPES, scope, onScope: setScope,
       }),
-      h('div', { className: 'af-view' }, viewNode),
+      h('div', { className: `af-view${homeVisible ? ' is-home' : ''}` }, viewNode),
       h('div', { className: 'af-nowbar', hidden: !nowShow },
         h('span', { className: 'af-nowbar-dot' }),
         h('span', { className: 'af-nowbar-text' }, nowText),
