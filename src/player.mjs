@@ -159,6 +159,23 @@ export function createPlayer({ rpc, audio, storage = null }) {
     try {
       const result = await rpc.lyric({ track });
       if (myLyricSeq !== lyricSeq || seq !== resolveSeq) return;
+      if (result.cover) {
+        const trackKey = keyOf(track);
+        const index = state.queue.findIndex((item) => keyOf(item) === trackKey);
+        if (index >= 0 && state.queue[index].cover !== result.cover) {
+          state.queue = state.queue.map((item, itemIndex) => (itemIndex === index ? { ...item, cover: result.cover } : item));
+          persist();
+        }
+        const current = state.snapshot;
+        if (current) {
+          const missing = (list) => (list ?? []).some((item) => keyOf(item) === trackKey && !item.cover);
+          if (missing(current.history) || missing(current.favorites)) {
+            const patch = (list) => (list ?? []).map((item) => (keyOf(item) === trackKey && !item.cover ? { ...item, cover: result.cover } : item));
+            state.snapshot = { ...current, history: patch(current.history), favorites: patch(current.favorites) };
+            rpc.action({ type: 'track.cover', track: { ...track, cover: result.cover } }).then((next) => { applySnapshot(next); }).catch(() => {});
+          }
+        }
+      }
       const lines = result.lyric ? parseLrc(result.lyric) : [];
       state.lyrics = { loading: false, lines, current: -1, error: lines.length ? '' : (result.error || '暂无歌词') };
     } catch (error) {

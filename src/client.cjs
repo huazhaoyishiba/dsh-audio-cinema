@@ -174,8 +174,7 @@ module.exports.apply = async function apply(ctx) {
           try { scope.layout.selectPanel(PANEL_ID); } catch { /* 面板尚未注册时保持当前位置 */ }
         },
       },
-      h(CinemaIcon, { size: 18 }),
-      h('span', { className: 'audio-cinema-return-text' }, '回到音影院'));
+      h(CinemaIcon, { size: 18 }));
     }
 
     scope.effect(() => {

@@ -6,6 +6,7 @@ import { renderTemplate, renderDeep, resolveValue, bitrateFor, sanitizeRaw, pars
 import { UpstreamError, upstreamText, upstreamJson } from './upstream.mjs';
 import { LxManager, looksLikeLxScript, parseLxMeta, lxSourceId, buildLxConfig } from './music/lx-runtime.mjs';
 import { searchLx, lxItemToTrack, LX_SEARCH_PROVIDERS } from './music/lx-sdk.mjs';
+import { fetchLxCover, fetchLxLyric } from './music/lx-media.mjs';
 
 const QUALITY_ORDER = ['128k', '320k', 'flac', 'flac24bit'];
 const MAX_TICKETS = 512;
@@ -319,6 +320,13 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
             next.history = [action.track, ...next.history.filter((item) => trackKey(item) !== key)].slice(0, MAX_HISTORY);
             return;
           }
+          case 'track.cover': {
+            const key = trackKey(action.track);
+            const fill = (item) => (trackKey(item) === key && !item.cover ? { ...item, cover: action.track.cover } : item);
+            next.favorites = next.favorites.map(fill);
+            next.history = next.history.map(fill);
+            return;
+          }
           case 'history.clear':
             next.history = [];
             return;
@@ -398,7 +406,30 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
       try { entry = pickSource(state, input.track, input.sourceId); }
       catch (error) { return { lyric: null, error: error.message }; }
       const config = entry.config;
-      if (config.kind === 'lx') return { lyric: null, error: '该落雪音源脚本仅提供播放地址，暂不支持歌词' };
+      if (config.kind === 'lx') {
+        const raw = input.track.raw && Object.keys(input.track.raw).length > 0 ? input.track.raw : null;
+        if (!raw) return { lyric: null, error: '歌曲缺少音源附加信息，请重新搜索后再播放' };
+        const provider = input.track.provider || config.providers[0]?.id || '';
+        const mediaOptions = { fetchImpl, timeoutMs, signal: input.signal };
+        const coverTask = input.track.cover
+          ? Promise.resolve(input.track.cover)
+          : fetchLxCover(provider, raw, mediaOptions).catch(() => '');
+        const [coverResult, lyricResult] = await Promise.allSettled([
+          coverTask,
+          fetchLxLyric(provider, raw, mediaOptions),
+        ]);
+        const cover = coverResult.status === 'fulfilled' && typeof coverResult.value === 'string'
+          ? coverResult.value.slice(0, 2000)
+          : '';
+        const withCover = cover ? { cover } : {};
+        if (lyricResult.status === 'fulfilled' && lyricResult.value) {
+          return { lyric: String(lyricResult.value).slice(0, 200000), ...withCover };
+        }
+        const reason = lyricResult.status === 'rejected' && lyricResult.reason?.message
+          ? lyricResult.reason.message
+          : '该歌曲暂无歌词';
+        return { lyric: null, ...withCover, error: `歌词加载失败：${reason}` };
+      }
       if (!config.lyric) return { lyric: null, error: '该音源未配置歌词接口' };
       try {
         const quality = pickQuality(input.quality || state.settings.quality, config.qualitys);

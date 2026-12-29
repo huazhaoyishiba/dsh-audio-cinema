@@ -112,6 +112,11 @@ export function parseAction(value) {
       return { type: 'favorite.toggle', track: parseTrack(value.track) };
     case 'history.add':
       return { type: 'history.add', track: parseTrack(value.track) };
+    case 'track.cover': {
+      const track = parseTrack(value.track);
+      if (!track.cover) throw new TypeError('封面地址无效');
+      return { type: 'track.cover', track };
+    }
     case 'history.clear':
       return { type: 'history.clear' };
     default:
@@ -169,6 +174,7 @@ export function parseLyricResult(value) {
   object(value, '歌词');
   const out = { lyric: null };
   if (typeof value.lyric === 'string') out.lyric = value.lyric.slice(0, 200000);
+  if (typeof value.cover === 'string' && /^https?:\/\//i.test(value.cover) && value.cover.length <= 2000) out.cover = value.cover;
   if (typeof value.error === 'string' && value.error) out.error = value.error.slice(0, 300);
   return out;
 }

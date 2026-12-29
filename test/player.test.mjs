@@ -45,6 +45,10 @@ function makeRpc() {
           if (index >= 0) snapshot.favorites.splice(index, 1); else snapshot.favorites.unshift(action.track);
         } else if (action.type === 'history.add') {
           snapshot.history = [action.track, ...snapshot.history.filter((item) => item.id !== action.track.id)].slice(0, 200);
+        } else if (action.type === 'track.cover') {
+          const fill = (item) => (item.id === action.track.id && item.provider === action.track.provider && !item.cover ? { ...item, cover: action.track.cover } : item);
+          snapshot.history = snapshot.history.map(fill);
+          snapshot.favorites = snapshot.favorites.map(fill);
         } else if (action.type === 'history.clear') snapshot.history = [];
         else if (action.type === 'settings.update') snapshot.settings = { ...snapshot.settings, ...action.settings };
         else if (action.type === 'source.setActive') snapshot.activeSourceId = action.id;
@@ -157,6 +161,30 @@ test('播放器：播放队列、音频事件、歌词同步、切歌与收藏',
   player.cycleMode();
   assert.equal(player.state.mode, 'single');
   assert.equal(snapshot.settings.playMode, 'single');
+  stop();
+});
+
+test('播放器：歌词响应补出的封面回填当前歌曲、历史、收藏并持久化', async () => {
+  const { rpc, snapshot } = makeRpc();
+  rpc.lyric = async () => ({ lyric: '[00:01.00]Hello', cover: 'https://img.test/t1.jpg' });
+  const audio = fakeAudio();
+  const stored = new Map();
+  const storage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
+  const player = createPlayer({ rpc, audio, storage });
+  const stop = player.bind();
+  await player.init();
+  await player.toggleFavorite(trackA);
+  player.setKeyword('周杰伦');
+  await player.search();
+  player.playList(player.state.result, 0);
+  await settle();
+  await settle();
+
+  assert.equal(player.currentTrack().cover, 'https://img.test/t1.jpg');
+  assert.equal(snapshot.history[0].cover, 'https://img.test/t1.jpg');
+  assert.equal(snapshot.favorites[0].cover, 'https://img.test/t1.jpg');
+  const saved = JSON.parse(stored.get('audiocinema.player.v1'));
+  assert.equal(saved.queue[0].cover, 'https://img.test/t1.jpg');
   stop();
 });
 

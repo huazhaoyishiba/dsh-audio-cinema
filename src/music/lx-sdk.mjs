@@ -5,6 +5,7 @@
 import { createHash, createCipheriv } from 'node:crypto';
 import { UpstreamError, upstreamText } from '../upstream.mjs';
 import { parseDuration, sanitizeRaw } from '../template.mjs';
+import { fetchKwPic } from './lx-media.mjs';
 
 export const LX_SEARCH_PROVIDERS = ['kw', 'kg', 'tx', 'wy', 'mg'];
 const MAX_SEARCH_BYTES = 8 * 1024 * 1024;
@@ -73,6 +74,28 @@ const MG_UA = 'Mozilla/5.0 (Linux; U; Android 11.0.0; zh-cn; MI 11 Build/OPR1.17
 
 const QUALITY_BY_BITRATE = { 4000: 'flac24bit', 2000: 'flac', 320: '320k', 128: '128k' };
 
+async function fillKwCovers(list, ctx) {
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < list.length) {
+      const item = list[cursor];
+      cursor += 1;
+      if (!item.songmid || ctx.signal?.aborted) continue;
+      try {
+        const img = await fetchKwPic(item.songmid, {
+          fetchImpl: ctx.fetchImpl,
+          timeoutMs: Math.min(Number(ctx.timeoutMs) || 5000, 4000),
+          signal: ctx.signal,
+        });
+        if (img) item.img = img;
+      } catch {
+        // 单条封面缺失不影响搜索结果，播放时还会再尝试补取。
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, list.length) }, () => worker()));
+}
+
 async function searchKw(keyword, page, limit, ctx) {
   const url = `http://search.kuwo.cn/r.s?client=kt&all=${encodeURIComponent(keyword)}&pn=${page - 1}&rn=${limit}&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1`;
   let result = null;
@@ -115,6 +138,7 @@ async function searchKw(keyword, page, limit, ctx) {
       typeUrl: {},
     });
   }
+  if (list.length > 0) await fillKwCovers(list, ctx);
   const total = parseInt(result.TOTAL, 10) || 0;
   return { list, total, allPage: Math.ceil(total / limit), limit };
 }
@@ -147,6 +171,9 @@ async function searchKg(keyword, page, limit, ctx) {
       const { types, _types } = toTypes(candidates, (entry, ts, map) => { ts.push({ type: entry.type, size: entry.size, hash: entry.hash }); map[entry.type] = { size: entry.size, hash: entry.hash }; });
       const duration = Number(item.Duration) || 0;
       const suffix = item.Suffix ? ` ${item.Suffix}` : '';
+      const unionCover = typeof item.trans_param?.union_cover === 'string'
+        ? item.trans_param.union_cover.replace('{size}', '400')
+        : '';
       list.push({
         singer: decodeName(formatSingerName(item.Singers, 'name')),
         name: decodeName(`${item.OriSongName ?? item.SongName ?? ''}${suffix}`).trim(),
@@ -158,7 +185,7 @@ async function searchKg(keyword, page, limit, ctx) {
         interval: formatPlayTime(duration),
         _interval: duration,
         hash: item.FileHash ?? '',
-        img: null,
+        img: /^https?:\/\//i.test(unionCover) ? unionCover : null,
         lrc: null,
         types,
         _types,

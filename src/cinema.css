@@ -106,8 +106,12 @@
   border: 1px solid rgba(47, 125, 88, .13); background: rgba(255, 255, 255, .42); color: #486455;
 }
 .ac-mode .ac-nav-btn:hover { background: rgba(255, 255, 255, .82); color: var(--ac-primary-deep); border-color: rgba(47, 125, 88, .24); }
+.ac-aside-foot {
+  margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%;
+}
+.ac-settings-trigger { height: 48px; }
 .ac-aside-source {
-  margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 5px;
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
   width: 68px; padding: 10px 5px 9px; border-radius: 14px;
   background: rgba(255, 255, 255, .52); border: 1px solid rgba(47, 125, 88, .10);
   color: #5f7669; text-align: center;
@@ -158,7 +162,6 @@
 .ac-btn-ghost:hover:not(:disabled) { background: var(--ac-primary-soft); color: var(--ac-primary-deep); border-color: rgba(77, 175, 124, .5); }
 .ac-btn-sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
 .ac-search-submit { height: 32px; padding: 0 14px; border-radius: 8px; }
-.ac-toolbar-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-left: auto; }
 .ac-select {
   height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid #dce8e1;
   background: #f8fbf9; color: #3b4b42; font-size: 12px; font-family: inherit;
@@ -166,7 +169,6 @@
 }
 .ac-select:disabled { color: #96a29b; cursor: default; }
 .ac-select option { color: #212; background: #fff; }
-.ac-quality-select { max-width: 118px; }
 
 /* ---------- 视图 ---------- */
 .ac-view {
@@ -375,11 +377,152 @@
   .ac-bar-right { display: none; }
   .ac-lyric-left { display: none; }
   .ac-lyric-content { padding: 48px 20px 24px; }
-  .ac-toolbar-actions .ac-quality-select { max-width: 96px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .ac-root *, .ac-root *::before, .ac-root *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* ---------- 设置面板（音乐、影视共用） ---------- */
+.ac-settings-layer {
+  --ac-set-surface: #fff;
+  --ac-set-card: #f6faf8;
+  --ac-set-ink: #1c3327;
+  --ac-set-sub: #73867a;
+  --ac-set-line: #e1ebe5;
+  --ac-set-hover: #edf6f1;
+  --ac-set-control: #fff;
+  --ac-set-control-border: #d3e1d8;
+  --ac-set-switch: #c3d2c8;
+  --ac-set-switch-knob: #fff;
+  --ac-set-mark: #e6f2ea;
+  --ac-set-mark-ink: #277550;
+  --ac-set-primary: #338f63;
+  --ac-set-primary-hover: #277550;
+  --ac-set-backdrop: rgba(16, 36, 26, .34);
+  --ac-set-shadow: 0 24px 64px rgba(15, 40, 28, .28), 0 2px 8px rgba(15, 40, 28, .08);
+  position: absolute; inset: 0; z-index: 80;
+  display: flex; align-items: flex-end; justify-content: flex-start;
+  padding: 16px 16px 18px 100px;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+}
+.ac-settings-backdrop { position: absolute; inset: 0; background: var(--ac-set-backdrop); animation: ac-settings-fade .16s ease; }
+.ac-settings-sheet {
+  position: relative; z-index: 1; display: flex; flex-direction: column;
+  width: min(408px, 100%); max-height: 100%; overflow-y: auto;
+  padding: 20px 20px 16px; border: 1px solid rgba(255, 255, 255, .84); border-radius: 18px;
+  background: var(--ac-set-surface); color: var(--ac-set-ink);
+  box-shadow: var(--ac-set-shadow); outline: none;
+  scrollbar-width: thin; scrollbar-color: rgba(51, 143, 99, .28) transparent;
+  animation: ac-settings-rise .2s cubic-bezier(.2, .8, .2, 1);
+}
+.ac-settings-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.ac-settings-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ac-settings-mark {
+  display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  width: 38px; height: 38px; border-radius: 12px; background: var(--ac-set-mark); color: var(--ac-set-mark-ink);
+}
+.ac-settings-title { margin: 0; font-size: 19px; font-weight: 700; line-height: 1.25; letter-spacing: .02em; color: var(--ac-set-ink); }
+.ac-settings-subtitle { margin: 3px 0 0; font-size: 12px; line-height: 1.4; color: var(--ac-set-sub); }
+.ac-settings-close {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  width: 32px; height: 32px; padding: 0; border: none; border-radius: 50%;
+  background: transparent; color: var(--ac-set-sub); cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.ac-settings-close:hover { background: var(--ac-set-hover); color: var(--ac-set-ink); }
+.ac-settings-body { display: flex; flex-direction: column; gap: 14px; }
+.ac-settings-section-title {
+  margin: 0 0 6px 4px; font-size: 11px; font-weight: 600; line-height: 1.4;
+  letter-spacing: .14em; color: var(--ac-set-sub);
+}
+.ac-settings-group { overflow: hidden; border: 1px solid var(--ac-set-line); border-radius: 14px; background: var(--ac-set-card); }
+.ac-setting-row, .ac-setting-block { padding: 13px 14px; }
+.ac-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ac-setting-block { display: flex; flex-direction: column; gap: 11px; }
+.ac-setting-copy { flex: 1 1 auto; min-width: 0; }
+.ac-setting-label { display: block; margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.45; color: var(--ac-set-ink); }
+.ac-setting-desc { margin: 2px 0 0; font-size: 12px; line-height: 1.6; color: var(--ac-set-sub); }
+.ac-setting-select { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
+.ac-setting-select-input {
+  -webkit-appearance: none; appearance: none; min-width: 148px; max-width: 180px; height: 36px;
+  padding: 0 32px 0 12px; border: 1px solid var(--ac-set-control-border); border-radius: 10px;
+  outline: none; background: var(--ac-set-control); color: var(--ac-set-ink);
+  font-family: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.2; cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.ac-setting-select-input:hover:not(:disabled) { border-color: rgba(51, 143, 99, .5); }
+.ac-setting-select-input:disabled { opacity: .62; cursor: not-allowed; }
+.ac-setting-select-input option { background: var(--ac-set-surface); color: var(--ac-set-ink); }
+.ac-setting-select > .ac-icon { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--ac-set-sub); }
+.ac-settings-switch {
+  position: relative; display: inline-flex; align-items: center; flex: 0 0 auto;
+  width: 40px; height: 24px; padding: 0; border: none; border-radius: 999px; background: transparent; cursor: pointer;
+}
+.ac-settings-switch-track {
+  position: relative; display: block; width: 40px; height: 24px; border-radius: 999px;
+  background: var(--ac-set-switch); box-shadow: inset 0 1px 2px rgba(16, 40, 28, .12);
+  transition: background .18s ease;
+}
+.ac-settings-switch-knob {
+  position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--ac-set-switch-knob); box-shadow: 0 1px 3px rgba(16, 40, 28, .28);
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1);
+}
+.ac-settings-switch[aria-checked="true"] .ac-settings-switch-track { background: var(--ac-set-primary); }
+.ac-settings-switch[aria-checked="true"] .ac-settings-switch-knob { transform: translateX(16px); }
+.ac-setting-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ac-setting-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 32px; padding: 0 12px; border: 1px solid var(--ac-set-control-border); border-radius: 9px;
+  background: var(--ac-set-control); color: var(--ac-set-ink);
+  font-family: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.ac-setting-btn:hover { border-color: rgba(51, 143, 99, .48); background: var(--ac-set-hover); color: var(--ac-set-mark-ink); }
+.ac-setting-btn.is-primary { border-color: var(--ac-set-primary); background: var(--ac-set-primary); color: #fff; }
+.ac-setting-btn.is-primary:hover { border-color: var(--ac-set-primary-hover); background: var(--ac-set-primary-hover); color: #fff; }
+.ac-setting-source-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-settings-close:focus-visible, .ac-settings-switch:focus-visible, .ac-setting-select-input:focus-visible, .ac-setting-btn:focus-visible {
+  outline: 2px solid rgba(51, 143, 99, .55); outline-offset: 2px;
+}
+.ac-setting-select-input:focus-visible { outline: none; border-color: var(--ac-set-primary); box-shadow: 0 0 0 3px rgba(51, 143, 99, .13); }
+.ac-settings-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 14px; padding: 0 4px; font-size: 11px; line-height: 1.55; color: var(--ac-set-sub);
+}
+.ac-settings-version { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ac-root[data-surface="film"] .ac-settings-layer {
+  --ac-set-surface: #151c26;
+  --ac-set-card: #1b2330;
+  --ac-set-ink: #edf3f8;
+  --ac-set-sub: #8b99a9;
+  --ac-set-line: rgba(255, 255, 255, .085);
+  --ac-set-hover: rgba(125, 215, 168, .09);
+  --ac-set-control: #131a23;
+  --ac-set-control-border: rgba(255, 255, 255, .13);
+  --ac-set-switch: rgba(255, 255, 255, .18);
+  --ac-set-switch-knob: #f4f8fb;
+  --ac-set-mark: rgba(77, 175, 124, .16);
+  --ac-set-mark-ink: #7dd7a8;
+  --ac-set-primary: #3a976c;
+  --ac-set-primary-hover: #49ad7e;
+  --ac-set-backdrop: rgba(4, 8, 12, .62);
+  --ac-set-shadow: 0 26px 70px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .03);
+}
+.ac-root[data-surface="film"] .ac-settings-sheet { border-color: rgba(255, 255, 255, .09); }
+.ac-root[data-surface="film"] .ac-settings-close:focus-visible,
+.ac-root[data-surface="film"] .ac-settings-switch:focus-visible,
+.ac-root[data-surface="film"] .ac-setting-select-input:focus-visible,
+.ac-root[data-surface="film"] .ac-setting-btn:focus-visible { outline-color: rgba(99, 203, 151, .8); }
+.ac-root[data-surface="film"] .ac-setting-select-input:focus-visible { outline: none; border-color: rgba(99, 203, 151, .7); box-shadow: 0 0 0 3px rgba(77, 175, 124, .16); }
+@keyframes ac-settings-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ac-settings-rise { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (max-width: 720px) {
+  .ac-settings-layer { padding: 8px; }
+  .ac-settings-sheet { width: 100%; padding: 18px 16px 14px; border-radius: 16px; }
+  .ac-setting-row { gap: 10px; }
+  .ac-setting-select-input { min-width: 132px; }
 }
 
 /* ---------- 影视模块宿主（懒挂载于同一面板） ---------- */
@@ -408,49 +551,15 @@ body.audio-cinema-host-theme[data-ds-dark-theme] {
   --dsw-alias-border-l3: rgba(125, 220, 170, 0.20) !important;
 }
 
-/* ---------- 界面偏好开关（音乐、影视工具栏共用） ---------- */
-.audio-cinema-pref-switch {
-  box-sizing: border-box;
-  display: inline-flex; align-items: center; gap: 7px;
-  height: 32px; padding: 0 10px; flex: 0 0 auto;
-  border: 1px solid rgba(77, 175, 124, .28); border-radius: 8px;
-  background: #fff; color: #3b4b42;
-  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer;
-  transition: background .16s ease, border-color .16s ease, color .16s ease;
-}
-.audio-cinema-pref-switch:hover { background: #eaf5ef; color: #2f7d58; border-color: rgba(77, 175, 124, .5); }
-.audio-cinema-pref-switch:focus-visible { outline: 2px solid rgba(77, 175, 124, .5); outline-offset: 2px; }
-.audio-cinema-pref-track {
-  position: relative; display: inline-block; flex: 0 0 auto;
-  width: 28px; height: 16px; border-radius: 999px; background: #c8d5cd;
-  transition: background .16s ease;
-}
-.audio-cinema-pref-knob {
-  position: absolute; top: 2px; left: 2px; width: 12px; height: 12px;
-  border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(20, 50, 35, .28);
-  transition: transform .16s ease;
-}
-.audio-cinema-pref-switch[aria-checked="true"] .audio-cinema-pref-track { background: #4daf7c; }
-.audio-cinema-pref-switch[aria-checked="true"] .audio-cinema-pref-knob { transform: translateX(12px); }
-.af-root .audio-cinema-pref-switch {
-  background: rgba(255, 255, 255, .04); border-color: rgba(255, 255, 255, .14); color: #dbe4ee;
-}
-.af-root .audio-cinema-pref-switch:hover { background: rgba(255, 255, 255, .09); border-color: rgba(255, 255, 255, .24); color: #fff; }
-.af-root .audio-cinema-pref-track { background: rgba(255, 255, 255, .2); }
-.af-root .audio-cinema-pref-switch[aria-checked="true"] .audio-cinema-pref-track { background: #4daf7c; }
-.af-pref-switch { margin-left: 2px; }
-
 /* ---------- 工作区悬浮返回组件：shell.overlay 内的独立 DOM，随插件作用域注册/清理 ---------- */
 .audio-cinema-return-widget {
   pointer-events: auto; box-sizing: border-box;
   position: fixed; right: 24px; bottom: 24px; z-index: 1200;
-  display: inline-flex; align-items: center; gap: 8px;
-  height: 44px; padding: 0 16px 0 12px;
-  border: 1px solid rgba(255, 255, 255, .6); border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  width: 48px; height: 48px; padding: 0; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .6);
   background: linear-gradient(135deg, #56bb88 0%, #3c996a 100%); color: #fff;
-  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
+  cursor: pointer;
   box-shadow: 0 8px 24px rgba(22, 76, 51, .28), 0 2px 6px rgba(22, 76, 51, .18);
   transition: transform .16s ease, box-shadow .16s ease, filter .16s ease;
 }
@@ -458,8 +567,6 @@ body.audio-cinema-host-theme[data-ds-dark-theme] {
 .audio-cinema-return-widget:active { transform: translateY(0) scale(.98); }
 .audio-cinema-return-widget:focus-visible { outline: 3px solid rgba(77, 175, 124, .45); outline-offset: 3px; }
 .audio-cinema-return-widget svg { display: block; }
-.audio-cinema-return-text { letter-spacing: .2px; }
 @media (max-width: 640px) {
-  .audio-cinema-return-widget { right: 14px; bottom: 14px; height: 40px; padding: 0 13px 0 10px; font-size: 12px; }
-  .audio-cinema-pref-label { display: none; }
+  .audio-cinema-return-widget { right: 14px; bottom: 14px; width: 42px; height: 42px; }
 }

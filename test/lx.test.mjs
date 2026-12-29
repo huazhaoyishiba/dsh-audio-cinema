@@ -69,6 +69,8 @@ function createMusicalFetch() {
       return new Response('AUDIO-BYTES', { status: 200, headers: { 'Content-Type': 'audio/mpeg', ETag: '"abc"' } });
     }
     if (target.includes('search.kuwo.cn')) return new Response(JSON.stringify(kwPayload()), { status: 200 });
+    if (target.includes('artistpicserver.kuwo.cn')) return new Response('http://img.test/kw-111.jpg', { status: 200 });
+    if (target.includes('mlyric.kuwo.cn')) return new Response('[ti:测试]\n[00:01.00]第一句\n[00:02.00]第二句', { status: 200 });
     if (target.includes('songsearch.kugou.com')) return new Response(JSON.stringify({ error_code: 0, data: { total: 1, lists: [
       { Audioid: '555', FileHash: 'h1', OriSongName: '稻香', Singers: [{ name: '周杰伦' }], AlbumName: '魔杰座', AlbumID: 'a1', Duration: 200, FileSize: 2097152, HQFileSize: 10485760 },
     ] } }), { status: 200 });
@@ -230,8 +232,8 @@ test('引擎：导入落雪脚本 → 弹出可搜索音源 → 搜索酷我 →
   assert.equal(mediaCall.headers['User-Agent'], 'AudioCinema/0.1 (DeepSeek Harness plugin)');
 
   const lyric = await engine.lyric({ track: result.tracks[0] });
-  assert.equal(lyric.lyric, null);
-  assert.match(lyric.error, /仅提供播放地址/);
+  assert.match(lyric.lyric, /\[00:01\.00\]第一句/);
+  assert.equal(lyric.cover, 'http://img.test/kw-111.jpg');
 
   const removed = await engine.dispatch({ type: 'source.remove', id: source.id });
   assert.equal(removed.sources.some((item) => item.id === source.id), false);
@@ -297,6 +299,7 @@ test('searchLx：五个平台的请求与解析（模拟上游响应）', async 
     const u = String(url);
     seen.push({ url: u, options });
     if (u.includes('search.kuwo.cn')) return new Response(JSON.stringify(kwPayload()), { status: 200 });
+    if (u.includes('artistpicserver.kuwo.cn')) return new Response('https://img.test/kw-111.jpg', { status: 200 });
     if (u.includes('songsearch.kugou.com')) return new Response(JSON.stringify({ error_code: 0, data: { total: 2, lists: [
       { Audioid: 'k1', OriSongName: '稻香', Suffix: 'mp3', AlbumName: '魔杰座', AlbumID: 'a1', Duration: 223, Singers: [{ name: '周杰伦' }], FileSize: 1048576, FileHash: 'h1', HQFileSize: 2097152, HQFileHash: 'hq1', SQFileSize: 0, SQFileHash: '', ResFileSize: 3145728, ResFileHash: 'res1' },
       { Audioid: 'k1', FileHash: 'h1', OriSongName: '重复条目', Singers: [], Grp: [{ Audioid: 'k1', FileHash: 'h2', OriSongName: '稻香(重复)', Singers: [] }] },
@@ -313,6 +316,7 @@ test('searchLx：五个平台的请求与解析（模拟上游响应）', async 
   assert.equal(kw.list.length, 1);
   assert.equal(kw.total, 3);
   assert.equal(kw.list[0].name, '晴天 & 阴天');
+  assert.equal(kw.list[0].img, 'https://img.test/kw-111.jpg');
 
   const kg = await searchLx('kg', { keyword: '周杰伦', fetchImpl });
   assert.equal(kg.list.length, 1);

@@ -34,6 +34,7 @@ const ICONS = {
   chevronDown: '<path d="M6 9l6 6 6-6"/>',
   film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M8 5v14M16 5v14M3 9.5h5M3 14.5h5M16 9.5h5M16 14.5h5"/>',
   widget: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 15h10M8 8h8"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
 };
 
 function Icon({ name, size = 20 }) {
@@ -84,7 +85,7 @@ function TrackCover({ track, small = false }) {
   const [failed, setFailed] = React.useState(false);
   React.useEffect(() => setFailed(false), [url]);
   return h('div', { className: `ac-cover-box${small ? ' ac-cover-sm' : ''}${url && !failed ? ' has-cover' : ''}` },
-    url && !failed ? h('img', { className: 'ac-cover', alt: '', loading: 'lazy', src: url, onError: () => setFailed(true) }) : null,
+    url && !failed ? h('img', { className: 'ac-cover', alt: '', loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer', src: url, onError: () => setFailed(true) }) : null,
     h('span', { className: 'ac-cover-fallback' }, h(Icon, { name: 'music', size: small ? 16 : 22 })),
   );
 }
@@ -307,7 +308,7 @@ function LyricsOverlay({ player }) {
       h('button', { className: 'ac-overlay-close', type: 'button', title: '关闭歌词', 'aria-label': '关闭歌词', onClick: () => player.toggleLyrics(false) }, h(Icon, { name: 'close', size: 20 })),
       h('div', { className: 'ac-lyric-left' },
         h('div', { className: `ac-lyric-disc${playing ? ' is-spinning' : ''}` },
-          showCover ? h('img', { alt: '', draggable: false, src: coverUrl, onError: () => setCoverFailed(true) }) : null,
+          showCover ? h('img', { alt: '', draggable: false, decoding: 'async', referrerPolicy: 'no-referrer', src: coverUrl, onError: () => setCoverFailed(true) }) : null,
           h('span', { className: 'ac-lyric-disc-hole' })),
         h('div', { className: 'ac-lyric-title' }, track ? track.title : ''),
         h('div', { className: 'ac-lyric-artist' }, track ? (track.artist || '未知歌手') : '')),
@@ -384,7 +385,147 @@ function shortSourceName(name) {
   return stripped || text;
 }
 
-function MusicShell({ player, onOpenFilm, version, floatingReturnEnabled, onFloatingReturnChange }) {
+/** 音乐与影视共用的设置面板：播放偏好与工作区偏好集中在这里，不再占用各自主区工具栏。 */
+function SettingsPanel({
+  open,
+  onClose,
+  player,
+  version,
+  floatingReturnEnabled,
+  onFloatingReturnChange,
+  onManageSources,
+  onImportSource,
+}) {
+  const state = usePlayerTick(player);
+  const snapshot = state.snapshot;
+  const active = snapshot?.sources.find((item) => item.id === snapshot.activeSourceId) ?? null;
+  const qualities = active?.qualitys ?? [];
+  const currentQuality = snapshot?.settings?.quality ?? '';
+  const qualityValue = qualities.includes(currentQuality) ? currentQuality : (qualities[0] ?? '');
+  const sheetRef = React.useRef(null);
+  const closeRef = React.useRef(null);
+
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const earlier = typeof document !== 'undefined' ? document.activeElement : null;
+    const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => {
+      if (closeRef.current) closeRef.current.focus();
+    }) : null;
+    return () => {
+      if (frame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+      if (earlier && earlier.isConnected && typeof earlier.focus === 'function') earlier.focus();
+    };
+  }, [open]);
+
+  const onBackdrop = (event) => {
+    if (event.target === event.currentTarget) onClose();
+  };
+  const onSheetKeyDown = (event) => {
+    if (event.key !== 'Tab' || !sheetRef.current) return;
+    const items = sheetRef.current.querySelectorAll('button:not([disabled]), select:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])');
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  const qualityOptions = qualities.length
+    ? qualities.map((item) => h('option', { key: item, value: item }, QUALITY_LABELS[item] ?? item))
+    : [h('option', { key: 'none', value: '' }, '暂无可用音质')];
+  const versionLabel = `v${version || 'dev'}`;
+  const section = (title, content) => h('div', { className: 'ac-settings-section' },
+    h('div', { className: 'ac-settings-section-title' }, title),
+    h('div', { className: 'ac-settings-group' }, content));
+
+  const qualityRow = h('div', { className: 'ac-setting-row' },
+    h('div', { className: 'ac-setting-copy' },
+      h('label', { className: 'ac-setting-label', htmlFor: 'ac-setting-quality' }, '音乐音质'),
+      h('p', { className: 'ac-setting-desc' }, '在线播放时优先请求的音质，以当前音源支持为准。')),
+    h('div', { className: 'ac-setting-select' },
+      h('select', {
+        id: 'ac-setting-quality',
+        className: 'ac-setting-select-input',
+        'aria-label': '音乐音质',
+        title: qualities.length ? '音乐音质' : '当前音源未提供音质选项',
+        value: qualityValue,
+        disabled: qualities.length <= 1,
+        onChange: (event) => player.setQuality(event.target.value),
+      }, qualityOptions),
+      h(Icon, { name: 'chevronDown', size: 14 })));
+
+  const returnRow = h('div', { className: 'ac-setting-row' },
+    h('div', { className: 'ac-setting-copy' },
+      h('div', { className: 'ac-setting-label' }, '悬浮返回'),
+      h('p', { className: 'ac-setting-desc' }, '离开音影院后，在右下角保留返回入口。')),
+    h('button', {
+      className: 'ac-settings-switch',
+      type: 'button',
+      role: 'switch',
+      'aria-checked': floatingReturnEnabled ? 'true' : 'false',
+      'aria-label': '工作区悬浮返回按钮',
+      title: '开启后，离开音影院时在右下角显示返回入口',
+      onClick: () => {
+        if (onFloatingReturnChange) onFloatingReturnChange(!floatingReturnEnabled);
+      },
+    }, h('span', { className: 'ac-settings-switch-track', 'aria-hidden': 'true' },
+      h('span', { className: 'ac-settings-switch-knob' }))));
+
+  const sourceBlock = h('div', { className: 'ac-setting-block' },
+    h('div', { className: 'ac-setting-copy' },
+      h('div', { className: 'ac-setting-label' }, '音源管理'),
+      h('p', {
+        className: 'ac-setting-desc ac-setting-source-name',
+        title: active ? active.name : '',
+      }, active ? active.name : '尚未导入音源，导入后才能搜索和播放。')),
+    h('div', { className: 'ac-setting-actions' },
+      h('button', { className: 'ac-setting-btn', type: 'button', onClick: onImportSource },
+        h(Icon, { name: 'plus', size: 15 }),
+        h('span', null, '导入音源')),
+      h('button', { className: 'ac-setting-btn is-primary', type: 'button', onClick: onManageSources },
+        h('span', null, '管理音源'))));
+
+  return h('div', { className: 'ac-settings-layer', hidden: !open, 'data-settings-layer': '' },
+    h('div', { className: 'ac-settings-backdrop', onClick: onBackdrop, 'aria-hidden': 'true' }),
+    h('section', {
+      className: 'ac-settings-sheet',
+      id: 'ac-settings-panel',
+      ref: sheetRef,
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': 'ac-settings-title',
+      'data-settings-panel': '',
+      onKeyDown: onSheetKeyDown,
+    },
+    h('div', { className: 'ac-settings-head' },
+      h('div', { className: 'ac-settings-heading' },
+        h('span', { className: 'ac-settings-mark', 'aria-hidden': 'true' }, h(Icon, { name: 'settings', size: 20 })),
+        h('div', null,
+          h('h2', { className: 'ac-settings-title', id: 'ac-settings-title' }, '设置'),
+          h('p', { className: 'ac-settings-subtitle' }, '音影院偏好 · 更改即时生效'))),
+      h('button', {
+        ref: closeRef,
+        className: 'ac-settings-close',
+        type: 'button',
+        title: '关闭设置',
+        'aria-label': '关闭设置',
+        onClick: onClose,
+      }, h(Icon, { name: 'close', size: 18 }))),
+    h('div', { className: 'ac-settings-body' },
+      section('播放', qualityRow),
+      section('工作区', returnRow),
+      section('音源', sourceBlock)),
+    h('div', { className: 'ac-settings-foot' },
+      h('span', null, '更改即时生效，偏好保存在本机。'),
+      h('span', { className: 'ac-settings-version' }, `音影院 ${versionLabel}`))));
+}
+
+function MusicShell({ player, onOpenFilm, version, settingsOpen, onOpenSettings }) {
   const state = usePlayerTick(player);
   const versionLabel = `v${version || 'dev'}`;
   const snapshot = state.snapshot;
@@ -394,8 +535,6 @@ function MusicShell({ player, onOpenFilm, version, floatingReturnEnabled, onFloa
     ? (active ? `当前音源：${active.name}` : '还没有可用的音源，先导入一个吧')
     : state.view === 'sources' ? metaInfo.sub : `${metaInfo.sub} · ${state.view === 'favorites' ? (snapshot?.favorites.length ?? 0) : (snapshot?.history.length ?? 0)} 首`;
   const providers = active?.providers ?? [];
-  const qualities = active?.qualitys ?? [];
-  const currentQuality = snapshot?.settings?.quality ?? '';
   const viewRef = React.useRef(null);
   React.useEffect(() => { if (viewRef.current) viewRef.current.scrollTop = 0; }, [state.view]);
   const navDefs = [['search', '搜索', 'search'], ['favorites', '收藏', 'heart'], ['history', '历史', 'history'], ['sources', '音源', 'database']];
@@ -416,9 +555,15 @@ function MusicShell({ player, onOpenFilm, version, floatingReturnEnabled, onFloa
         navDefs.map(([view, label, icon]) => h('button', { key: view, className: `ac-nav-btn${state.view === view ? ' is-active' : ''}`, type: 'button', title: label, 'data-nav': view, 'aria-current': state.view === view ? 'page' : undefined, onClick: () => player.setView(view) }, h(Icon, { name: icon, size: 21 }), h('span', { className: 'ac-nav-label' }, label)))),
       h('div', { className: 'ac-mode' },
         h('button', { className: 'ac-nav-btn ac-film-entry', type: 'button', title: '切换到影视', 'aria-label': '切换到影视', 'data-nav': 'film', onClick: onOpenFilm }, h(Icon, { name: 'film', size: 18 }), h('span', { className: 'ac-nav-label' }, '影视'))),
-      h('div', { className: 'ac-aside-source', title: active ? `当前音源：${active.name}` : '尚未选择音源' },
-        h('span', { className: 'ac-aside-sourcehead' }, h('span', { className: 'ac-source-dot' }), h('span', null, '当前音源')),
-        h('span', { className: 'ac-aside-source-name' }, active ? shortSourceName(active.name) : '未选择音源'))),
+      h('div', { className: 'ac-aside-foot' },
+        h('button', {
+          className: `ac-nav-btn ac-settings-trigger${settingsOpen ? ' is-active' : ''}`, type: 'button', title: '设置', 'aria-label': '打开设置',
+          'aria-haspopup': 'dialog', 'aria-expanded': settingsOpen ? 'true' : 'false', 'aria-controls': 'ac-settings-panel',
+          'data-settings-trigger': 'music', onClick: onOpenSettings,
+        }, h(Icon, { name: 'settings', size: 19 }), h('span', { className: 'ac-nav-label' }, '设置')),
+        h('div', { className: 'ac-aside-source', title: active ? `当前音源：${active.name}` : '尚未选择音源' },
+          h('span', { className: 'ac-aside-sourcehead' }, h('span', { className: 'ac-source-dot' }), h('span', null, '当前音源')),
+          h('span', { className: 'ac-aside-source-name' }, active ? shortSourceName(active.name) : '未选择音源')))),
     h('section', { className: 'ac-main' },
       h('header', { className: 'ac-toolbar' },
         h('div', { className: 'ac-title' }, h('h1', { className: 'ac-title-main' }, metaInfo.title), h('p', { className: 'ac-title-sub' }, subText)),
@@ -427,19 +572,7 @@ function MusicShell({ player, onOpenFilm, version, floatingReturnEnabled, onFloa
           h('div', { className: 'ac-search-scope', hidden: providers.length === 0 },
             h('select', { className: 'ac-select ac-provider-select', title: '搜索平台', 'aria-label': '搜索平台', value: state.provider, disabled: providers.length <= 1, onChange: (event) => player.setProvider(event.target.value) }, providers.map((item) => h('option', { key: item.id, value: item.id }, item.name))),
             h(Icon, { name: 'chevronDown', size: 14 })),
-          h('button', { className: 'ac-btn ac-btn-primary ac-search-submit', type: 'submit', title: '搜索', disabled: state.searching }, h(Icon, { name: 'search', size: 18 }), h('span', null, '搜索'))),
-        h('div', { className: 'ac-toolbar-actions' },
-          h('select', { className: 'ac-select ac-quality-select', title: '音质', 'aria-label': '音质', value: currentQuality, disabled: qualities.length <= 1, hidden: qualities.length === 0, onChange: (event) => player.setQuality(event.target.value) }, qualities.map((item) => h('option', { key: item, value: item }, QUALITY_LABELS[item] ?? item))),
-          h('button', {
-            className: 'audio-cinema-pref-switch',
-            type: 'button',
-            role: 'switch',
-            'aria-checked': floatingReturnEnabled ? 'true' : 'false',
-            'aria-label': '工作区悬浮返回按钮',
-            title: '开启后，离开音影院时在右下角显示返回入口',
-            onClick: () => { if (onFloatingReturnChange) onFloatingReturnChange(!floatingReturnEnabled); },
-          }, h(Icon, { name: 'widget', size: 16 }), h('span', { className: 'audio-cinema-pref-label' }, '悬浮返回'), h('span', { className: 'audio-cinema-pref-track', 'aria-hidden': 'true' }, h('span', { className: 'audio-cinema-pref-knob' }))),
-          h('button', { className: 'ac-btn ac-btn-ghost', type: 'button', title: '导入音源配置或地址', onClick: () => player.openImport(true) }, h(Icon, { name: 'plus', size: 18 }), h('span', null, '导入音源')))),
+          h('button', { className: 'ac-btn ac-btn-primary ac-search-submit', type: 'submit', title: '搜索', disabled: state.searching }, h(Icon, { name: 'search', size: 18 }), h('span', null, '搜索')))),
       h('main', { className: 'ac-view', 'data-view': state.view, ref: viewRef }, viewNode),
       h(PlayBar, { player })),
     h(LyricsOverlay, { player }),
@@ -453,21 +586,24 @@ function MusicShell({ player, onOpenFilm, version, floatingReturnEnabled, onFloa
 export function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
   usePlayerTick(player);
   const [filmOpen, setFilmOpen] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [, refreshPrefs] = React.useReducer((n) => n + 1, 0);
   const rootRef = React.useRef(null);
   React.useEffect(() => prefs && prefs.subscribe ? prefs.subscribe(() => refreshPrefs()) : undefined, [prefs]);
   React.useEffect(() => { if (filmOpen) player.pause(); }, [filmOpen, player]);
   React.useEffect(() => {
     const onKey = (event) => {
-      if (filmOpen) return;
       const target = event.target;
       const typing = target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
       if (event.key === 'Escape') {
-        if (player.state.importOpen && !player.state.importBusy) player.openImport(false);
+        if (settingsOpen) setSettingsOpen(false);
+        else if (filmOpen) return;
+        else if (player.state.importOpen && !player.state.importBusy) player.openImport(false);
         else if (player.state.queueOpen) player.toggleQueue(false);
         else if (player.state.lyricsOpen) player.toggleLyrics(false);
         return;
       }
+      if (filmOpen || settingsOpen) return;
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.code === 'Space' && (target === document.body || (rootRef.current && rootRef.current.contains(target)))) {
         event.preventDefault();
@@ -476,20 +612,30 @@ export function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [player, filmOpen]);
+  }, [player, filmOpen, settingsOpen]);
+  const floatingReturnEnabled = prefs ? prefs.enabled : true;
+  const onFloatingReturnChange = prefs && prefs.setEnabled ? (value) => prefs.setEnabled(value) : undefined;
+  const openSettings = () => setSettingsOpen(true);
+  const closeSettings = () => setSettingsOpen(false);
+  const backToMusicFromSettings = () => { setSettingsOpen(false); setFilmOpen(false); };
+  const manageSourcesFromSettings = () => { backToMusicFromSettings(); player.setView('sources'); };
+  const importSourceFromSettings = () => { backToMusicFromSettings(); player.openImport(true); };
   const film = filmOpen && typeof FilmUI !== 'undefined' && FilmUI && typeof FilmUI.FilmApp === 'function'
     ? h(FilmUI.FilmApp, {
       rpc, Hls, version, onMusic: () => setFilmOpen(false),
-      floatingReturnEnabled: prefs ? prefs.enabled : true,
-      onFloatingReturnChange: prefs && prefs.setEnabled ? (value) => prefs.setEnabled(value) : undefined,
+      settingsOpen, onOpenSettings: openSettings,
     })
     : null;
-  return h('div', { className: 'ac-root', ref: rootRef, 'data-version': version || 'dev' },
+  return h('div', { className: 'ac-root', ref: rootRef, 'data-version': version || 'dev', 'data-surface': filmOpen ? 'film' : 'music' },
     h('div', { className: 'ac-shell', tabIndex: -1, hidden: filmOpen }, h(MusicShell, {
       player, version, onOpenFilm: () => setFilmOpen(true),
-      floatingReturnEnabled: prefs ? prefs.enabled : true,
-      onFloatingReturnChange: prefs && prefs.setEnabled ? (value) => prefs.setEnabled(value) : undefined,
+      settingsOpen, onOpenSettings: openSettings,
     })),
     h('div', { className: 'ac-film-host', hidden: !filmOpen }, film),
+    h(SettingsPanel, {
+      open: settingsOpen, onClose: closeSettings, player, version,
+      floatingReturnEnabled, onFloatingReturnChange,
+      onManageSources: manageSourcesFromSettings, onImportSource: importSourceFromSettings,
+    }),
   );
 }

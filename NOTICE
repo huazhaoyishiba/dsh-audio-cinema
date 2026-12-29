@@ -24,8 +24,17 @@ SPDX-License-Identifier: MIT（本项目自身代码，见 LICENSE）
 
    - src/music/lx-runtime.mjs、src/music/lx-worker.mjs
        按 lx-music-desktop 2.x 自定义源接口（src/main/modules/userApi/renderer/preload.js
-       及 src/common/types/user_api.d.ts）的公开语义，用 Node worker_threads + vm 独立重写，
+        及 src/common/types/user_api.d.ts）的公开语义，用 Node worker_threads + vm 独立重写，
        使导入的落雪自定义源脚本可在音影院中运行。未拷贝其 preload 源码。
+
+   - src/music/lx-media.mjs（以及 src/music/lx-sdk.mjs 中的封面补全调用）
+       参考 lx-music-desktop 2.x 的在线封面与歌词适配器行为：
+         src/renderer/utils/musicSdk/{kw,kg,tx,wy,mg}/{pic,lyric}.js
+       其中网易云 eapi 参数生成方式同时参考 Binaryify/NeteaseCloudMusicApi（MIT）的公开实现。
+       已做的修改：去掉 Electron/needle 依赖，改为 Node 原生 fetch + crypto + zlib；
+       增加超时、响应大小与取消控制，酷我歌词按响应内容自动识别服务端强制加密，
+       酷狗 KRC 转为标准 LRC 并移除字级时间标签，所有封面 URL 仅保留 http/https。
+       歌词与封面只读取平台公开接口返回的数据，不执行上游返回的任何脚本。
 
    界面（src/ui.mjs、src/cinema.css）为参考落雪音乐桌面端布局的独立实现，未拷贝其界面源码。
 

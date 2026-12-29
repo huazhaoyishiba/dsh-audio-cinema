@@ -26,6 +26,7 @@ const AF_ICONS = {
   server: '<rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01"/><path d="M7 16.5h.01"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.5 2.4 3.8 5.2 3.8 8.5s-1.3 6.1-3.8 8.5c-2.5-2.4-3.8-5.2-3.8-8.5S9.5 5.9 12 3.5z"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><path d="M12 7.8h.01"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
 };
 
 const AF_VIEW_META = {
@@ -104,7 +105,7 @@ function ErrorState({ title, message, actions = [] }) {
 }
 
 /** 影视界面根组件。rpc 为宿主远程调用，Hls 为内联的 hls.js 构造器。 */
-export function FilmApp({ rpc, Hls, onMusic, version = 'dev', floatingReturnEnabled = true, onFloatingReturnChange }) {
+export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = false, onOpenSettings }) {
   const HlsLib = Hls || null;
   const onMusicClick = typeof onMusic === 'function' ? onMusic : () => {};
   const versionLabel = `v${version || 'dev'}`;
@@ -1058,11 +1059,17 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', floatingReturnEnab
         key, className: `af-nav-btn${activeNav === key ? ' is-active' : ''}`, type: 'button', title: label, 'data-nav': key,
         'aria-current': activeNav === key ? 'page' : 'false', onClick: () => setView(key),
       }, h(AfIcon, { name: icon, size: 21 }), h('span', { className: 'af-nav-label' }, label)))),
-      h('div', { className: 'af-aside-site', title: currentSite ? `当前站点：${currentSite.name}` : '尚未配置站点' },
-        h('span', { className: 'af-aside-sitehead' }, h('span', { className: 'af-site-dot' }), h('span', null, '当前站点')),
-        h('span', { className: 'af-aside-site-name' }, currentSite ? currentSite.name : '未配置站点')),
       h('div', { className: 'af-mode' },
-        h('button', { className: 'af-nav-btn af-back', type: 'button', title: '回到音乐', 'aria-label': '回到音乐', onClick: () => onMusicClick() }, h(AfIcon, { name: 'music', size: 18 }), h('span', { className: 'af-nav-label' }, '音乐')))),
+        h('button', { className: 'af-nav-btn af-back', type: 'button', title: '回到音乐', 'aria-label': '回到音乐', onClick: () => onMusicClick() }, h(AfIcon, { name: 'music', size: 18 }), h('span', { className: 'af-nav-label' }, '音乐'))),
+      h('div', { className: 'af-aside-foot' },
+        h('button', {
+          className: `af-nav-btn af-settings-trigger${settingsOpen ? ' is-active' : ''}`, type: 'button', title: '设置', 'aria-label': '打开设置',
+          'aria-haspopup': 'dialog', 'aria-expanded': settingsOpen ? 'true' : 'false', 'aria-controls': 'ac-settings-panel',
+          'data-settings-trigger': 'film', onClick: () => { if (typeof onOpenSettings === 'function') onOpenSettings(); },
+        }, h(AfIcon, { name: 'settings', size: 19 }), h('span', { className: 'af-nav-label' }, '设置')),
+        h('div', { className: 'af-aside-site', title: currentSite ? `当前站点：${currentSite.name}` : '尚未配置站点' },
+          h('span', { className: 'af-aside-sitehead' }, h('span', { className: 'af-site-dot' }), h('span', null, '当前站点')),
+          h('span', { className: 'af-aside-site-name' }, currentSite ? currentSite.name : '未配置站点')))),
     h('section', { className: 'af-main' },
       h('header', { className: 'af-toolbar' },
         h('div', { className: 'af-title' }, h('h1', { className: 'af-title-main' }, meta[0]), h('p', { className: 'af-title-sub' }, meta[1])),
@@ -1073,16 +1080,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', floatingReturnEnab
             h('select', { className: 'af-select af-scope-select', title: '搜索范围', 'aria-label': '搜索范围', value: scope, onChange: (event) => setScope(event.target.value === 'all' ? 'all' : 'site') },
               h('option', { value: 'site' }, '当前站点'), h('option', { value: 'all' }, '全部启用站点')),
             h(AfIcon, { name: 'chevronDown', size: 14 })),
-          h('button', { className: 'af-btn is-primary af-search-submit', type: 'submit', title: '搜索', disabled: searching }, h(AfIcon, { name: 'search', size: 17 }), h('span', null, '搜索'))),
-        h('button', {
-          className: 'audio-cinema-pref-switch af-pref-switch',
-          type: 'button',
-          role: 'switch',
-          'aria-checked': floatingReturnEnabled ? 'true' : 'false',
-          'aria-label': '工作区悬浮返回按钮',
-          title: '开启后，离开音影院时在右下角显示返回入口',
-          onClick: () => { if (onFloatingReturnChange) onFloatingReturnChange(!floatingReturnEnabled); },
-        }, h('span', { className: 'audio-cinema-pref-label' }, '悬浮返回'), h('span', { className: 'audio-cinema-pref-track', 'aria-hidden': 'true' }, h('span', { className: 'audio-cinema-pref-knob' })))),
+          h('button', { className: 'af-btn is-primary af-search-submit', type: 'submit', title: '搜索', disabled: searching }, h(AfIcon, { name: 'search', size: 17 }), h('span', null, '搜索')))),
       h('div', { className: 'af-view' }, viewNode),
       h('div', { className: 'af-nowbar', hidden: !nowShow },
         h('span', { className: 'af-nowbar-dot' }),
