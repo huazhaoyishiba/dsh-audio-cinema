@@ -110,7 +110,7 @@ function Poster({ url, extra = '' }) {
 
 function StateBlock({ kind = 'loading', text }) {
   return h('div', { className: 'af-state' },
-    kind === 'loading' ? h('span', { className: 'af-spinner' }) : h('div', { className: 'af-state-icon' }, h(AfIcon, { name: 'film', size: 30 })),
+    kind === 'loading' ? h(Controls.Spinner, { size: 22, color: 'var(--af-accent-bright)' }) : h('div', { className: 'af-state-icon' }, h(AfIcon, { name: 'film', size: 30 })),
     h('div', { className: 'af-state-text' }, text));
 }
 
@@ -180,7 +180,7 @@ function ScrollMore({ hasMore, loading, itemCount, onLoad }) {
   if (!hasMore) return null;
   return h('div', { className: 'af-more-auto', ref: sentinelRef, 'aria-live': 'polite' },
     loading
-      ? h('span', { className: 'af-more-loading' }, h('span', { className: 'af-spinner' }), h('span', null, '正在加载更多…'))
+      ? h('span', { className: 'af-more-loading' }, h(Controls.Spinner, { size: 16, color: 'var(--af-accent-bright)' }), h('span', null, '正在加载更多…'))
       : h('span', { className: 'af-more-hint' }, '继续向下滚动加载更多'));
 }
 
@@ -324,7 +324,7 @@ function FilmHome({ rpc, onOpen, siteId = '' }) {
 
   if (home.loading && !hasHomeShell) {
     return h('div', { className: 'af-home' },
-      h('div', { className: 'af-home-state' }, h('span', { className: 'af-spinner' }), h('span', null, '正在加载影视推荐…')));
+      h('div', { className: 'af-home-state' }, h(Controls.Spinner, { size: 22, color: 'var(--af-accent-bright)' }), h('span', null, '正在加载影视推荐…')));
   }
   if (home.error && !home.items.length && !hasHomeShell) {
     return h('div', { className: 'af-home' },
@@ -346,7 +346,7 @@ function FilmHome({ rpc, onOpen, siteId = '' }) {
     h('div', { className: 'af-home-scroll', ref: scrollRef },
       h('div', { className: 'af-home-body' },
       home.loading
-        ? h('div', { className: 'af-home-state' }, h('span', { className: 'af-spinner' }), h('span', null, `正在加载「${home.categoryName || '推荐'}」…`))
+        ? h('div', { className: 'af-home-state' }, h(Controls.Spinner, { size: 22, color: 'var(--af-accent-bright)' }), h('span', null, `正在加载「${home.categoryName || '推荐'}」…`))
         : home.error && !home.items.length
           ? h('div', { className: 'af-home-error' }, h(AfIcon, { name: 'info', size: 15 }),
             h('span', null, '暂时无法加载这个分类：' + home.error),
@@ -402,12 +402,9 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   const [importOpen, setImportOpen] = React.useState(false);
   const [importBusy, setImportBusy] = React.useState(false);
   const [exportBusy, setExportBusy] = React.useState(false);
-  const [importError, setImportError] = React.useState('');
   const [confirmRemoveId, setConfirmRemoveId] = React.useState('');
   const [confirmClearHistory, setConfirmClearHistory] = React.useState(false);
   const [busyKey, setBusyKeyState] = React.useState('');
-  const [toasts, setToasts] = React.useState([]);
-  const [managerNotice, setManagerNotice] = React.useState(null);
   const [, bumpVideoUi] = React.useReducer((n) => n + 1, 0);
   const [stageMenu, setStageMenuState] = React.useState('');
   const [hlsLevel, setHlsLevelState] = React.useState(-1);
@@ -442,14 +439,8 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   const confirmClearTimerRef = React.useRef(null);
   const videoRef = React.useRef(null);
   const searchInputRef = React.useRef(null);
-  const toastSeqRef = React.useRef(0);
-  const toastTimersRef = React.useRef(new Set());
   const videoEventsRef = React.useRef({});
   const scopeRef = React.useRef('site');
-  const settingsOpenRef = React.useRef(false);
-  const settingsPaneRef = React.useRef('settings');
-  settingsOpenRef.current = settingsOpen;
-  settingsPaneRef.current = settingsPane;
 
   const currentSnapshot = React.useCallback(() => snapshotRef.current || EMPTY_SNAPSHOT, []);
 
@@ -460,23 +451,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   }, []);
 
   const toast = React.useCallback((message, kind = 'ok') => {
-    if (!message) return;
-    const id = ++toastSeqRef.current;
-    const text = String(message).slice(0, 200);
-    if (mountedRef.current) {
-      setToasts((prev) => [...prev, { id, text, kind }]);
-      if (settingsOpenRef.current && (settingsPaneRef.current === 'sites' || kind === 'error')) {
-        setManagerNotice({ id, text, kind: kind === 'error' ? 'error' : (kind === 'warn' ? 'warn' : 'ok') });
-      }
-    }
-    const timer = setTimeout(() => {
-      toastTimersRef.current.delete(timer);
-      if (mountedRef.current) {
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-        setManagerNotice((prev) => (prev && prev.id === id ? null : prev));
-      }
-    }, kind === 'error' ? 4600 : 3000);
-    toastTimersRef.current.add(timer);
+    if (message) Controls.message.show(String(message).slice(0, 200), kind);
   }, []);
 
   const setView = React.useCallback((next) => {
@@ -913,7 +888,6 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
     if (importBusyRef.current) return;
     importBusyRef.current = true;
     setImportBusy(true);
-    setImportError('');
     try {
       const result = await rpc.filmAction({ type: 'source.import', input: payload });
       if (!mountedRef.current) return;
@@ -922,7 +896,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
       if (result.info) toast(result.info);
     } catch (error) {
       const message = afErr(error);
-      if (mountedRef.current) { setImportError(message); toast(message, 'error'); }
+      if (mountedRef.current) toast(message, 'error');
     } finally {
       importBusyRef.current = false;
       if (mountedRef.current) setImportBusy(false);
@@ -1080,8 +1054,6 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
       searchSeqRef.current += 1;
       if (confirmTimerRef.current) { clearTimeout(confirmTimerRef.current); confirmTimerRef.current = null; }
       if (confirmClearTimerRef.current) { clearTimeout(confirmClearTimerRef.current); confirmClearTimerRef.current = null; }
-      for (const timer of toastTimersRef.current) clearTimeout(timer);
-      toastTimersRef.current.clear();
       connectedRef.current = false;
       const hls = hlsRef.current;
       hlsRef.current = null;
@@ -1098,7 +1070,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   const currentSite = snap.sources.find((site) => site.id === (snap.settings && snap.settings.currentSiteId))
     || snap.sources.find((site) => site.isActive && site.supported) || null;
   const importPane = h(Controls.SourceImport, {
-    Icon: AfIcon, film: true, busy: importBusy, error: importError, onSubmit: submitImport,
+    Icon: AfIcon, film: true, busy: importBusy, onSubmit: submitImport,
   });
   const canExportSites = !!snapshot && snap.sources.length > 0 && !loading && !fatal
     && typeof rpc.filmExportSites === 'function';
@@ -1118,7 +1090,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
 
   function renderSearch() {
     if (searching) {
-      return h('div', { className: 'af-state' }, h('span', { className: 'af-spinner' }), h('div', { className: 'af-state-text' }, `正在搜索「${keyword}」…`));
+      return h('div', { className: 'af-state' }, h(Controls.Spinner, { size: 22, color: 'var(--af-accent-bright)' }), h('div', { className: 'af-state-text' }, `正在搜索「${keyword}」…`));
     }
     if (searchError) {
       const noSite = /站点源|站点源|站点「|暂不支持|未开启搜索|还没有/.test(searchError);
@@ -1293,7 +1265,6 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
       const isCurrent = site.id === currentId;
       const confirming = confirmRemoveId === site.id;
       return h('div', { key: site.id, className: 'af-site' + (isCurrent ? ' is-current' : '') },
-        h('div', { className: 'af-site-icon' }, h(AfIcon, { name: 'globe', size: 22 })),
         h('div', { className: 'af-site-main' },
           h('div', { className: 'af-site-name' }, h('span', null, site.name),
             h('div', { className: 'af-site-badges' },
@@ -1311,14 +1282,10 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
           h('button', { className: `af-btn is-sm ${confirming ? 'is-danger' : 'is-ghost'}`, type: 'button', disabled: busyKey === `rm:${site.id}`, title: '移除站点', 'aria-label': (confirming ? '确认移除' : '移除站点') + site.name, onClick: () => removeSite(site) },
             h(AfIcon, { name: 'trash', size: 14 }), h('span', null, confirming ? '确认移除' : '移除'))));
     });
-    const notice = managerNotice
-      ? h('div', { className: `ac-manager-notice is-${managerNotice.kind}`, role: 'status', 'data-film-manager-notice': '' }, managerNotice.text)
-      : null;
     return h('div', { className: 'af-sources af-sources-embedded', 'data-film-manager': '' },
       h('div', { className: 'ac-manager-bar' },
         h('div', { className: 'ac-manager-summary' },
-          h('strong', null, snapshot ? `已导入 ${sites.length} / ${maxSources} 个站点` : '影视站点'),
-          h('span', { title: currentSite?.name || '' }, loading ? '正在读取站点列表…' : fatal ? '站点列表暂不可用' : currentSite ? `当前站点：${currentSite.name}` : '尚未启用站点')),
+          h('strong', null, snapshot ? `已导入 ${sites.length} / ${maxSources} 个站点` : '影视站点')),
         h('div', { className: 'ac-manager-actions' },
           h('button', {
             className: 'af-btn is-ghost ac-manager-export', type: 'button', 'data-film-export': '',
@@ -1328,14 +1295,13 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
           h('button', {
             className: `af-btn ac-manager-toggle ${importOpen ? 'is-ghost' : 'is-primary'}`, type: 'button',
             'data-film-import-toggle': '', 'aria-expanded': importOpen ? 'true' : 'false', disabled: importBusy,
-            onClick: () => { setImportOpen((open) => !open); setImportError(''); },
+            onClick: () => setImportOpen((open) => !open),
           }, h(AfIcon, { name: importOpen ? 'close' : 'plus', size: 16 }), h('span', null, importOpen ? '收起导入' : '导入站点')))),
-      importOpen ? h('div', { className: 'ac-manager-import af-manager-import' }, importPane) : null,
-      notice,
-      sites.length
-        ? h('div', { className: 'af-site-list' }, rows)
-        : snapshot && !importOpen ? h('div', { className: 'ac-manager-empty' }, '尚未导入影视站点。点击「导入站点」粘贴配置或选择 JSON 文件。') : null,
-      sites.length ? h('p', { className: 'af-sources-tip' }, '停用的站点会保留配置，不参与聚合搜索。') : null);
+      h('div', { className: 'ac-manager-scroll' },
+        importOpen ? h('div', { className: 'ac-manager-import af-manager-import' }, importPane) : null,
+        sites.length
+          ? h('div', { className: 'af-site-list' }, rows)
+          : snapshot && !importOpen ? h('div', { className: 'ac-manager-empty' }, '尚未导入影视站点。点击「导入站点」粘贴配置或选择 JSON 文件。') : null));
   }
 
   let viewNode;
@@ -1534,7 +1500,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
       overlay = null;
   } else if (playing) {
     if (playing.loading) {
-      overlay = h('div', { className: 'af-stage-overlay' }, h('span', { className: 'af-spinner is-big' }), h('div', { className: 'af-stage-tip' }, '正在解析播放地址…'));
+      overlay = h('div', { className: 'af-stage-overlay' }, h(Controls.Spinner, { size: 34, thickness: 3, color: 'var(--af-accent-bright)' }), h('div', { className: 'af-stage-tip' }, '正在解析播放地址…'));
     } else if (playing.error) {
       overlay = h('div', { className: 'af-stage-overlay is-solid' },
         h('div', { className: 'af-stage-error-icon' }, h(AfIcon, { name: 'info', size: 30 })),
@@ -1559,22 +1525,18 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
       // 空配置、配置仍在读取或读取失败时，没有可管理的默认站点，直接展开导入表单。
       // 只在进入站点管理时判断一次；后续快照到达或用户手动收起，都不会强行重开。
       if (shouldAutoOpenSiteImport(snapshotRef.current)) {
-        setImportError('');
         setImportOpen(true);
       }
       return;
     }
     setImportOpen(false);
-    setImportError('');
     setConfirmRemoveId('');
-    setManagerNotice(null);
   }, [settingsOpen, settingsPane]);
 
   // 音乐页只读取站点配置并提供操作，不挂载影视首页或视频元素。
   const settings = settingsOpen && renderSettings ? renderSettings({
     snapshot, fatal, retryLoad, changeScope, switchSiteById,
-    error: managerNotice?.kind === 'error' ? managerNotice.text : '',
-    showImport: () => { setImportError(''); setImportOpen(true); },
+    showImport: () => setImportOpen(true),
     manager: settingsPane === 'sites' ? renderSources() : null,
   }) : null;
 
@@ -1656,7 +1618,7 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
                 h('input', { className: 'af-q-volume', type: 'range', min: 0, max: 1, step: 0.01, 'aria-label': '音量', value: stageMuted ? 0 : stageVolume, style: { '--af-fill': `${(stageMuted ? 0 : stageVolume) * 100}%` }, onChange: (event) => changeStageVolume(Number(event.target.value)) }),
                 h('button', { className: 'af-q-btn', type: 'button', title: stageFullscreen ? '退出全屏' : '全屏（F）', 'aria-label': stageFullscreen ? '退出全屏' : '全屏', onClick: () => toggleStageFullscreen() }, h(AfIcon, { name: stageFullscreen ? 'exitFullscreen' : 'fullscreen', size: 18 })))))
           : null)),
-    h('div', { className: 'af-toasts', role: 'status', 'aria-live': 'polite' }, toasts.map((item) => h('div', { key: item.id, className: `af-toast is-${item.kind}` }, item.text))));
+    );
   return h(React.Fragment, null,
     filmOpen ? h('div', { className: 'ac-film-host' }, film) : null,
     settings);

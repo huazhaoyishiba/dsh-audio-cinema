@@ -31,7 +31,7 @@ export function parseLrc(input) {
   return input.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((text) => ({ time: -1, text }));
 }
 
-export function createPlayer({ rpc, audio, storage = null }) {
+export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   const listeners = new Set();
   const state = {
     ready: false,
@@ -57,6 +57,7 @@ export function createPlayer({ rpc, audio, storage = null }) {
     muted: false,
     mode: 'list',
     lyricsOpen: false,
+    floatLyrics: false, // 悬浮歌词（“词”按钮）：浮在窗口上层的当前句 + 下一句，与歌词详情页互不影响
     lyrics: { loading: false, lines: [], current: -1, error: '' },
     queueOpen: false,
     importOpen: false,
@@ -94,6 +95,12 @@ export function createPlayer({ rpc, audio, storage = null }) {
   }
 
   function toast(text, kind = 'info', group = '') {
+    if (typeof onToast === 'function') {
+      try {
+        onToast({ text: String(text ?? ''), kind, group });
+        return;
+      } catch { /* 通知桥异常时退回播放器本地轻提示 */ }
+    }
     const id = ++toastSeq;
     if (group) state.toasts = state.toasts.filter(item => item.group !== group);
     state.toasts = [...state.toasts.slice(-2), { id, text, kind, group }];
@@ -424,6 +431,13 @@ export function createPlayer({ rpc, audio, storage = null }) {
     if (append && keyword !== state.resultKeyword) return;
     const seq = ++searchSeq;
     const page = append ? state.resultPage + 1 : 1;
+    if (!append) {
+      // 新一轮查询先清掉旧关键词的结果，避免请求中或失败后仍展示上一次的列表。
+      state.result = [];
+      state.resultKeyword = keyword;
+      state.resultHasMore = false;
+      state.resultPage = 0;
+    }
     state.searching = true;
     state.searchError = '';
     emit();
@@ -509,6 +523,7 @@ export function createPlayer({ rpc, audio, storage = null }) {
       state.importBusy = false;
       state.importError = errorText(error);
       emit();
+      toast(errorText(error), 'error');
       return false;
     }
   }
@@ -591,6 +606,14 @@ export function createPlayer({ rpc, audio, storage = null }) {
     emit();
   }
 
+  /** 悬浮歌词开关：没有在播歌曲时不打开（“词”按钮此时也是禁用态）。 */
+  function toggleFloatLyrics(open) {
+    const next = open === undefined ? !state.floatLyrics : !!open;
+    if (next && !currentTrack()) return;
+    state.floatLyrics = next;
+    emit();
+  }
+
   function toggleQueue(open) {
     state.queueOpen = open === undefined ? !state.queueOpen : !!open;
     emit();
@@ -605,6 +628,7 @@ export function createPlayer({ rpc, audio, storage = null }) {
       audio.pause(); audio.removeAttribute?.('src'); if (audio.load) audio.load();
       state.queueIndex = -1; state.status = 'idle'; state.position = 0; state.duration = 0;
       state.lyricsOpen = false;
+      state.floatLyrics = false;
       resetLyrics();
     } else if (index < state.queueIndex) state.queueIndex -= 1;
     else if (removingCurrent) { state.queueIndex = Math.min(index, state.queue.length - 1); persist(); emit(); playAt(state.queueIndex); return; }
@@ -617,6 +641,6 @@ export function createPlayer({ rpc, audio, storage = null }) {
     togglePlay, pause, next, prev, seek, setVolume, toggleMute, cycleMode, setQuality,
     search, cancelSearch, setKeyword, setProvider, setView,
     toggleFavorite, clearHistory, importSource, activateSource, removeSource, openImport,
-    toggleLyrics, toggleQueue, removeFromQueue, playList, playAt, toast,
+    toggleLyrics, toggleFloatLyrics, toggleQueue, removeFromQueue, playList, playAt, toast,
   };
 }

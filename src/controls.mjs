@@ -2,6 +2,128 @@
 const h = React.createElement;
 const useReactRef = React.useRef;
 
+/** 统一加载指示器：来自 react-spinners 的 ClipLoader 组件，颜色与尺寸随宿主主题传入。 */
+export function Spinner({ size = 18, color = 'currentColor', thickness, label = '', className = '', style }) {
+  const cssOverride = {
+    flexShrink: 0,
+    ...(thickness ? { borderWidth: thickness } : {}),
+    ...(style || {}),
+  };
+  const props = {
+    loading: true,
+    size,
+    color,
+    speedMultiplier: 0.9,
+    className: `ac-ui-spinner${className ? ` ${className}` : ''}`,
+    cssOverride,
+  };
+  if (label) {
+    props.role = 'status';
+    props['aria-label'] = label;
+  } else {
+    props['aria-hidden'] = true;
+  }
+  return h(ClipLoader, props);
+}
+
+const MESSAGE_KINDS = new Set(['ok', 'info', 'warn', 'error']);
+const MESSAGE_DURATIONS = { ok: 3000, info: 3000, warn: 3800, error: 5000 };
+const MESSAGE_LIMIT = 3;
+const messageListeners = new Set();
+const messageTimers = new Map();
+let messageSeq = 0;
+let messageItems = [];
+
+function emitMessages() {
+  for (const listener of [...messageListeners]) {
+    try { listener(messageItems); } catch { /* 界面异常不影响后续提示 */ }
+  }
+}
+
+function dropMessageTimer(id) {
+  const timer = messageTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
+    messageTimers.delete(id);
+  }
+}
+
+/** 全局轻提示：音乐、影视与设置管理页共用同一队列、样式和自动消失节奏。 */
+export const message = {
+  show(text, kind = 'info', options = {}) {
+    const content = String(text ?? '').trim().slice(0, 320);
+    if (!content) return '';
+    const tone = MESSAGE_KINDS.has(kind) ? kind : 'info';
+    const group = options && options.group ? String(options.group) : '';
+    const id = `ac-message-${++messageSeq}`;
+    if (group) {
+      for (const item of messageItems) if (item.group === group) dropMessageTimer(item.id);
+      messageItems = messageItems.filter((item) => item.group !== group);
+    }
+    messageItems = [...messageItems, { id, text: content, kind: tone, group }];
+    while (messageItems.length > MESSAGE_LIMIT) dropMessageTimer(messageItems.shift().id);
+    emitMessages();
+    const duration = options && Number.isFinite(options.duration) && options.duration > 0
+      ? options.duration
+      : (MESSAGE_DURATIONS[tone] || 3000);
+    const timer = setTimeout(() => {
+      messageTimers.delete(id);
+      message.dismiss(id);
+    }, duration);
+    messageTimers.set(id, timer);
+    return id;
+  },
+  dismiss(id) {
+    if (!id) return;
+    dropMessageTimer(id);
+    const next = messageItems.filter((item) => item.id !== id);
+    if (next.length === messageItems.length) return;
+    messageItems = next;
+    emitMessages();
+  },
+  clear(group) {
+    if (group === undefined || group === null || group === '') {
+      if (!messageItems.length) return;
+      for (const item of messageItems) dropMessageTimer(item.id);
+      messageItems = [];
+      emitMessages();
+      return;
+    }
+    const key = String(group);
+    const removed = messageItems.filter((item) => item.group === key);
+    if (!removed.length) return;
+    for (const item of removed) dropMessageTimer(item.id);
+    messageItems = messageItems.filter((item) => item.group !== key);
+    emitMessages();
+  },
+  subscribe(listener) {
+    messageListeners.add(listener);
+    return () => messageListeners.delete(listener);
+  },
+  get items() {
+    return messageItems;
+  },
+};
+
+/** 挂在应用根部的全局提示容器，所有页面与设置弹层共用。 */
+export function MessageStack() {
+  const [items, setItems] = React.useState(() => message.items);
+  React.useEffect(() => {
+    setItems(message.items);
+    return message.subscribe(setItems);
+  }, []);
+  if (!items || !items.length) return null;
+  return h('div', { className: 'ac-message-layer', 'aria-live': 'polite', 'data-message-layer': '' },
+    items.map((item) => h('div', {
+      key: item.id,
+      className: `ac-message is-${item.kind}`,
+      role: item.kind === 'error' ? 'alert' : 'status',
+      'data-message-kind': item.kind,
+    },
+    h('span', { className: 'ac-message-mark', 'aria-hidden': 'true' }, item.kind === 'ok' ? '✓' : item.kind === 'error' ? '✕' : item.kind === 'warn' ? '!' : 'i'),
+    h('span', { className: 'ac-message-text' }, item.text))));
+}
+
 /** 自定义下拉选择：键盘可选、点击外部关闭，设置面板内按可用高度选择展开方向。 */
 export function Select({
   value, options, onChange, className = '', ariaLabel = '', title = '', disabled = false, align = 'right',
@@ -302,45 +424,43 @@ export function downloadJsonFile(payload, filename) {
   }
 }
 
-export function SourceImport({ Icon, film = false, busy, error, onSubmit }) {
+export function SourceImport({ Icon, film = false, busy, onSubmit }) {
   const [method, setMethod] = React.useState('file');
   const [url, setUrl] = React.useState('');
   const [text, setText] = React.useState('');
   const [file, setFile] = React.useState(null);
   const [reading, setReading] = React.useState(false);
-  const [localError, setLocalError] = React.useState('');
-  const [submitted, setSubmitted] = React.useState(false);
   const input = React.useRef(null);
-  const message = localError || (submitted && error);
-  const clearError = () => { setLocalError(''); setSubmitted(false); };
   const noun = film ? '站点' : '音源';
   const disabled = busy || reading;
   const selectFile = (next) => {
     if (!next || disabled) return;
-    setSubmitted(false);
     const validationError = sourceFileError(next, film);
-    setLocalError(validationError);
-    setFile(validationError ? null : next);
+    if (validationError) {
+      setFile(null);
+      message.show(validationError, 'error');
+      return;
+    }
+    setFile(next);
   };
   const submit = async (event) => {
     event.preventDefault();
     if (disabled) return;
-    setLocalError('');
-    setSubmitted(true);
     if (method === 'file') {
       if (!file) { input.current.click(); return; }
       setReading(true);
       let content;
       try { content = await file.text(); }
-      catch { setLocalError('读取文件失败，请重新选择文件'); return; }
+      catch { message.show('读取文件失败，请重新选择文件', 'error'); return; }
       finally { setReading(false); }
-      if (!content.trim()) { setLocalError('文件内容为空'); return; }
+      if (!content.trim()) { message.show('文件内容为空', 'error'); return; }
       onSubmit({ text: content });
     } else if (method === 'url') {
+      if (!url.trim()) { message.show(`请填写${noun}地址`, 'error'); return; }
       onSubmit({ url: url.trim() });
     } else if (text.trim()) {
       onSubmit({ text });
-    } else setLocalError('请粘贴配置内容');
+    } else message.show('请粘贴配置内容', 'error');
   };
   const action = disabled ? '正在导入…' : '导入' + noun;
   const field = method === 'file'
@@ -362,11 +482,11 @@ export function SourceImport({ Icon, film = false, busy, error, onSubmit }) {
       method === 'url' ? h('input', {
         type: 'url', className: 'ac-input', value: url, required: true, 'aria-label': noun + '地址',
         placeholder: film ? '粘贴站点配置或 CMS 接口地址' : '粘贴落雪脚本或 JSON 配置地址',
-        onChange: (event) => { clearError(); setUrl(event.target.value); }, autoComplete: 'off', spellCheck: false,
+        onChange: (event) => setUrl(event.target.value), autoComplete: 'off', spellCheck: false,
       }) : h('textarea', {
         className: 'ac-textarea', value: text, required: true, 'aria-label': '配置内容',
         placeholder: film ? '粘贴 zyfun 站点配置或完整备份' : '粘贴落雪音乐自定义源脚本或 JSON 配置',
-        onChange: (event) => { clearError(); setText(event.target.value); }, spellCheck: false,
+        onChange: (event) => setText(event.target.value), spellCheck: false,
       }),
       h('button', { type: 'submit', className: 'ac-btn ac-btn-primary', disabled }, action));
   return h('section', { className: 'ac-import' },
@@ -374,9 +494,8 @@ export function SourceImport({ Icon, film = false, busy, error, onSubmit }) {
     h('p', null, film ? '导入 zyfun 站点配置后，即可按站点搜索影视。' : '导入落雪音乐自定义源后，即可搜索和播放歌曲。'),
     h('div', { className: 'ac-methods', role: 'group', 'aria-label': '导入方式' },
       [['file', '本地文件'], ['url', '在线地址'], ['text', '粘贴内容']].map(([key, label]) =>
-        h('button', { type: 'button', key, disabled, 'aria-pressed': method === key, onClick: () => { setMethod(key); clearError(); } }, label))),
+        h('button', { type: 'button', key, disabled, 'aria-pressed': method === key, onClick: () => setMethod(key) }, label))),
     h('form', { onSubmit: submit }, field),
-    message ? h('div', { className: 'ac-import-error', role: 'alert' }, message) : null,
     h('small', null, film ? '支持 T0 XML 和 T1 JSON 接口' : '仅导入可信来源的脚本，配置保存在本机。'));
 }
 

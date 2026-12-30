@@ -140,8 +140,8 @@ export class CinemaService {
   search(input) {
     return this.engine.search(input);
   }
-  recommend() {
-    return this.engine.recommend();
+  recommend(input) {
+    return this.engine.recommend(input ?? {});
   }
   resolve(input) {
     return this.engine.resolveUrl(input);

@@ -215,12 +215,12 @@ test('引擎：失效票据与上游失败返回可读错误', async () => {
   assert.ok(lyrics.error);
 });
 
-test('热门推荐：官方榜单不可达时改走镜像并生成 wy 曲目', async () => {
+test('热门推荐：榜单分类走 kbangserver 一次取 20 首并补封面，接口失败时退回首页内嵌榜单', async () => {
   const calls = [];
   const state = {
     schemaVersion: 1,
     sources: [{
-      config: { id: 'lx-test', name: '测试 LX', kind: 'lx', providers: [{ id: 'wy', name: '网易云音乐' }], qualitys: ['128k'] },
+      config: { id: 'lx-test', name: '测试 LX', kind: 'lx', providers: [{ id: 'kw', name: '酷我音乐' }], qualitys: ['128k', '320k'] },
       origin: { type: 'script' },
     }],
     activeSourceId: 'lx-test',
@@ -228,34 +228,180 @@ test('热门推荐：官方榜单不可达时改走镜像并生成 wy 曲目', a
     favorites: [],
     history: [],
   };
+  const charts = [
+    {
+      id: '16', name: '酷我热歌榜',
+      musicList: [
+        { rid: 668801544, name: '慌啥子嘛(赵本山版)', artist: '赵本山', album: '慌啥子嘛 (赵本山版)', duration: 189, albumpic: 'http://img2.kuwo.cn/a.jpg', albumid: 1 },
+        { rid: 193290598, name: '如愿', artist: '王菲', album: '如愿', duration: 265, pic: 'https://img1.kuwo.cn/b.jpg', albumid: 2 },
+      ],
+    },
+    {
+      id: '93', name: '酷我飙升榜',
+      musicList: [
+        { rid: 686208130, name: '天菩萨（我做错啥子嘛）(男版)', artist: '郭野大叔', album: '天菩萨', duration: 208, albumpic: 'https://img2.kuwo.cn/c.jpg', albumid: 3 },
+      ],
+    },
+  ];
+  const html = `<html><body><script>window.__NUXT__=${JSON.stringify({ data: [{ bang: charts }] })};</script></body></html>`;
+  const hotList = Array.from({ length: 25 }, (_, i) => ({
+    id: i === 0 ? '668801544' : String(700000 + i),
+    name: i === 0 ? '慌啥子嘛(赵本山版)' : `热歌${i + 1}`,
+    artist: i === 0 ? '赵本山' : `歌手${i + 1}`,
+    album: i === 0 ? '慌啥子嘛 (赵本山版)' : `专辑${i + 1}`,
+    albumid: String(100 + i),
+    duration: i === 0 ? '46' : '30',
+    song_duration: i === 0 ? '189' : String(200 + i),
+  }));
+  const risingList = [
+    { id: '686208130', name: '天菩萨（我做错啥子嘛）(男版)', artist: '郭野大叔', album: '天菩萨', duration: '40', song_duration: '208', pic: 'https://img2.kuwo.cn/c.jpg' },
+    { id: '686208131', name: '飙升第二', artist: '歌手乙', duration: '50', song_duration: '230' },
+  ];
+  let chartMode = 'ok';
   const fetchImpl = async (url) => {
     const href = String(url);
     calls.push(href);
-    if (href.startsWith('https://music.163.com/')) {
-      const error = new TypeError('fetch failed');
-      error.cause = { code: 'ECONNRESET' };
-      throw error;
+    if (href === 'https://www.kuwo.cn/') return new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    if (href.startsWith('https://kbangserver.kuwo.cn/ksong.s?')) {
+      if (chartMode === 'fail') throw new Error('榜单接口超时');
+      const id = new URL(href).searchParams.get('id');
+      if (id === '16') return new Response(JSON.stringify({ name: '酷我热歌榜', musiclist: hotList }), { status: 200 });
+      if (id === '93') return new Response(JSON.stringify({ name: '酷我飙升榜', musiclist: risingList }), { status: 200 });
+      return new Response('{}', { status: 200 });
     }
-    if (href.startsWith('https://api.injahow.cn/meting/')) {
-      return json([
-        { name: '两 难', artist: '加木', url: 'https://api.injahow.cn/meting/?server=netease&type=url&id=2163210456', pic: 'https://api.injahow.cn/meting/?server=netease&type=pic&id=109951169686160429', lrc: '' },
-        { name: '缺少 id', artist: '无名', url: 'https://api.injahow.cn/meting/?server=netease&type=url', pic: '', lrc: '' },
-      ]);
+    const cover = /^http:\/\/artistpicserver\.kuwo\.cn\/pic\.web\?.*rid=(\d+)$/.exec(href);
+    if (cover) return new Response(`https://img.kuwo.cn/star/albumcover/${cover[1]}.jpg`, { status: 200 });
+    throw new Error('unexpected fetch: ' + href);
+  };
+  const engine = createCinema({ load: () => state, save: async () => {}, fetchImpl, timeoutMs: 3000, now: () => 1000 });
+  const rec = await engine.recommend({ provider: 'kw' });
+  assert.equal(rec.provider, 'kw');
+  assert.equal(rec.category, '16');
+  assert.deepEqual(rec.categories, [{ id: '16', name: '酷我热歌榜' }, { id: '93', name: '酷我飙升榜' }]);
+  assert.equal(rec.tracks.length, 20);
+  assert.equal(rec.tracks[19].id, 'kw:700019');
+  assert.equal(rec.tracks[0].title, '慌啥子嘛(赵本山版)');
+  assert.equal(rec.tracks[0].artist, '赵本山');
+  assert.equal(rec.tracks[0].provider, 'kw');
+  assert.equal(rec.tracks[0].id, 'kw:668801544');
+  assert.equal(rec.tracks[0].duration, 189);
+  assert.equal(rec.tracks[0].cover, 'https://img.kuwo.cn/star/albumcover/668801544.jpg');
+  assert.deepEqual(rec.tracks[0].raw.types, [{ type: '128k' }, { type: '320k' }]);
+  assert.ok(rec.tracks.every((track) => track.cover.startsWith('https://img.kuwo.cn/star/albumcover/')));
+  const chartCall = calls.find((href) => href.startsWith('https://kbangserver.kuwo.cn/ksong.s?'));
+  assert.ok(chartCall && chartCall.includes('id=16') && chartCall.includes('rn=20') && chartCall.includes('pn=0'));
+  assert.equal(calls.length, 1 + 1 + 20);
+
+  calls.length = 0;
+  const rising = await engine.recommend({ provider: 'kw', category: '93' });
+  assert.equal(rising.category, '93');
+  assert.equal(rising.tracks.length, 2);
+  assert.equal(rising.tracks[0].id, 'kw:686208130');
+  assert.equal(rising.tracks[0].duration, 208);
+  assert.equal(rising.tracks[0].cover, 'https://img2.kuwo.cn/c.jpg');
+  assert.equal(rising.tracks[1].cover, 'https://img.kuwo.cn/star/albumcover/686208131.jpg');
+  assert.equal(calls.filter((href) => href.includes('artistpicserver')).length, 1);
+  assert.equal(rising.provider, 'kw');
+
+  chartMode = 'fail';
+  calls.length = 0;
+  const fallback = await engine.recommend({ provider: 'kw', category: '未知分类' });
+  assert.equal(fallback.category, '16');
+  chartMode = 'fail';
+  const degraded = await engine.recommend({ provider: 'kw', category: '93' });
+  assert.equal(degraded.category, '93');
+  assert.deepEqual(degraded.tracks.map((track) => track.id), ['kw:686208130']);
+  assert.equal(degraded.tracks[0].cover, 'https://img2.kuwo.cn/c.jpg');
+  assert.equal(degraded.tracks[0].duration, 208);
+  assert.equal(calls.filter((href) => href.includes('kbangserver')).length, 2);
+  assert.equal(calls.filter((href) => href.includes('artistpicserver')).length, 0);
+});
+
+test('热门推荐：酷我官方歌单按主题分组，默认每日推荐 20 首并支持合并多歌单去重', async () => {
+  const calls = [];
+  const state = {
+    schemaVersion: 1,
+    sources: [{
+      config: { id: 'lx-test', name: '测试 LX', kind: 'lx', providers: [{ id: 'kw', name: '酷我音乐' }], qualitys: ['128k', '320k'] },
+      origin: { type: 'script' },
+    }],
+    activeSourceId: 'lx-test',
+    settings: { quality: '128k' },
+    favorites: [],
+    history: [],
+  };
+  const curate = [
+    { id: 1082685104, name: '每日最新单曲推荐', total: 462, img: 'http://img2.kuwo.cn/daily.jpg' },
+    { id: 3486842676, name: '抖音BGM', total: 100 },
+    { id: 3462553614, name: '抖音热歌' },
+    { id: 3387576633, name: '抖音爆款' },
+    { id: 3707617078, name: '天赐的声音7' },
+    { id: 3704293915, name: '金曲' },
+    { id: 3394274010, name: '抖音国风' },
+    { id: 3435299736, name: '英文BGM' },
+  ];
+  const dailySongs = Array.from({ length: 20 }, (_, i) => ({
+    rid: 1000 + i, name: `每日歌曲${i + 1}`, artist: `歌手${i + 1}`, album: `专辑${i + 1}`, duration: 180 + i, pic: `https://img.kuwo.cn/${i}.jpg`,
+  }));
+  const playlists = {
+    '1082685104': dailySongs,
+    '3486842676': [{ rid: 201, name: '抖音A', artist: '甲', duration: 190 }, { rid: 202, name: '抖音B', artist: '乙', duration: 200, pic: 'https://img.kuwo.cn/202.jpg' }],
+    '3462553614': [{ rid: 202, name: '抖音B', artist: '乙', duration: 200 }, { rid: 203, name: '抖音C', artist: '丙', duration: 210 }],
+    '3387576633': [{ rid: 204, name: '抖音D', artist: '丁', duration: 220 }, { rid: 205, name: '抖音E', artist: '戊', duration: 230 }],
+    '3707617078': [{ rid: 301, name: '综艺A', artist: '己', duration: 240 }],
+    '3704293915': [{ rid: 302, name: '综艺B', artist: '庚', duration: 250 }],
+    '3394274010': [{ rid: 401, name: '国风A', artist: '辛', duration: 260 }],
+    '3435299736': [{ rid: 501, name: '英文A', artist: '壬', duration: 270 }],
+  };
+  const homeHtml = `<html><body><script>window.__NUXT__=${JSON.stringify({ data: [{
+    bang: [{ id: 16, name: '酷我热歌榜', musicList: [{ rid: 888, name: '榜单歌曲', artist: '榜单歌手', duration: 188 }] }],
+    playlist: { list: curate },
+  }] })};</script></body></html>`;
+  const fetchImpl = async (url) => {
+    const href = String(url);
+    calls.push(href);
+    if (href === 'https://www.kuwo.cn/') return new Response(homeHtml, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    const matched = /^https:\/\/www\.kuwo\.cn\/playlist_detail\/(\d+)$/.exec(href);
+    if (matched && playlists[matched[1]]) {
+      const musicList = playlists[matched[1]];
+      const html = `<html><body><script>window.__NUXT__=${JSON.stringify({ data: [{ playListInfo: { id: Number(matched[1]), name: '歌单', total: musicList.length, musicList }, pageData: { pn: 1, rn: 20, total: musicList.length } }] })};</script></body></html>`;
+      return new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
     throw new Error('unexpected fetch: ' + href);
   };
   const engine = createCinema({ load: () => state, save: async () => {}, fetchImpl, timeoutMs: 3000, now: () => 1000 });
-  const rec = await engine.recommend();
-  assert.equal(rec.provider, 'wy');
-  assert.equal(rec.tracks.length, 1);
-  assert.equal(rec.tracks[0].title, '两 难');
-  assert.equal(rec.tracks[0].artist, '加木');
-  assert.equal(rec.tracks[0].provider, 'wy');
-  assert.equal(rec.tracks[0].id, 'wy:2163210456');
-  assert.match(String(rec.tracks[0].cover), /^https:\/\/wsrv\.nl\/\?url=https%3A%2F%2Fapi\.injahow\.cn%2Fmeting%2F/);
-  assert.equal(calls.length, 2);
-  assert.ok(calls[0].startsWith('https://music.163.com/'));
-  assert.ok(calls[1].startsWith('https://api.injahow.cn/meting/'));
+
+  const rec = await engine.recommend({ provider: 'kw' });
+  assert.equal(rec.provider, 'kw');
+  assert.equal(rec.category, 'daily');
+  assert.deepEqual(rec.categories.map((item) => item.id), ['daily', 'douyin-hot', 'variety', 'guofeng', 'english', '16']);
+  assert.equal(rec.categories[0].name, '每日推荐');
+  assert.equal(rec.tracks.length, 20);
+  assert.equal(rec.tracks[0].id, 'kw:1000');
+  assert.equal(rec.tracks[0].cover, 'https://img.kuwo.cn/0.jpg');
+  assert.equal(rec.tracks[19].id, 'kw:1019');
+  assert.deepEqual(calls, ['https://www.kuwo.cn/', 'https://www.kuwo.cn/playlist_detail/1082685104']);
+
+  const hits = await engine.recommend({ provider: 'kw', category: 'douyin-hot' });
+  assert.equal(hits.category, 'douyin-hot');
+  assert.deepEqual(hits.tracks.map((track) => track.id), ['kw:201', 'kw:202', 'kw:203', 'kw:204', 'kw:205']);
+  assert.equal(hits.tracks[1].cover, 'https://img.kuwo.cn/202.jpg');
+  assert.deepEqual(calls.slice(2), [
+    'https://www.kuwo.cn/', 'https://www.kuwo.cn/playlist_detail/3486842676',
+    'https://www.kuwo.cn/playlist_detail/3462553614', 'https://www.kuwo.cn/playlist_detail/3387576633',
+  ]);
+
+  const variety = await engine.recommend({ provider: 'kw', category: 'variety' });
+  assert.deepEqual(variety.tracks.map((track) => track.id), ['kw:301', 'kw:302']);
+
+  const chart = await engine.recommend({ provider: 'kw', category: '16' });
+  assert.deepEqual(chart.tracks.map((track) => track.id), ['kw:888']);
+  const countBefore = calls.length;
+  // 含一次榜单接口尝试（假 fetch 不支持而失败，退回首页内嵌的 8 首）。
+  assert.equal(countBefore, 11);
+  const fallback = await engine.recommend({ provider: 'kw', category: '未知分类' });
+  assert.equal(fallback.category, 'daily');
+  assert.equal(fallback.tracks.length, 20);
 });
 
 test('引擎：音源备份保留完整配置与来源，并能在新实例中恢复', async () => {
@@ -305,4 +451,47 @@ test('引擎：拒绝损坏或空音源备份，不污染已有数据', async ()
   const state = await engine.state();
   assert.equal(state.sources.length, 1);
   assert.equal(state.sources[0].id, 'demo');
+});
+
+test('引擎：音频主链路连接被重置时改走直连兜底并透传 Range', async () => {
+  const fetchImpl = async (url) => {
+    if (String(url).includes('/url')) return json({ data: { url: 'https://media.demo.test/song.mp3' } });
+    if (String(url) === 'https://media.demo.test/song.mp3') {
+      const error = new TypeError('fetch failed');
+      error.cause = { code: 'ECONNRESET' };
+      throw error;
+    }
+    throw new Error(`unexpected ${url}`);
+  };
+  const directCalls = [];
+  const directFetch = async (url, init) => {
+    directCalls.push({ url, method: init.method, range: init.headers.Range });
+    return new Response(new Uint8Array([0x49, 0x44, 0x33, 0x04]), {
+      status: 206,
+      headers: { 'Content-Type': 'audio/mpeg', 'Content-Range': 'bytes 0-3/100', 'Content-Length': '4' },
+    });
+  };
+  const engine = createCinema({ load: () => null, save: async () => {}, fetchImpl, directFetch, now: () => 1000 });
+  await engine.state();
+  await engine.dispatch({ type: 'source.import', input: { text: JSON.stringify(demoSource) } });
+  const track = { id: 't1', title: 'Song', sourceId: 'demo', provider: 'demo' };
+  const resolved = await engine.resolveUrl({ track });
+  const proxied = await engine.proxy(resolved.url.slice(STREAM_PREFIX.length), { range: 'bytes=0-3' });
+  assert.equal(proxied.status, 206);
+  assert.equal(proxied.headers['Content-Type'], 'audio/mpeg');
+  assert.equal(proxied.headers['Content-Range'], 'bytes 0-3/100');
+  assert.equal(proxied.headers['Cache-Control'], 'no-store');
+  const bytes = [...new Uint8Array(await new Response(proxied.body).arrayBuffer())];
+  assert.deepEqual(bytes, [0x49, 0x44, 0x33, 0x04]);
+  assert.deepEqual(directCalls, [{ url: 'https://media.demo.test/song.mp3', method: 'GET', range: 'bytes=0-3' }]);
+
+  // 直连兜底也失败时仍然返回可读的 502。
+  const failingDirect = async () => { throw new Error('direct offline'); };
+  const engine2 = createCinema({ load: () => null, save: async () => {}, fetchImpl, directFetch: failingDirect, now: () => 1000 });
+  await engine2.state();
+  await engine2.dispatch({ type: 'source.import', input: { text: JSON.stringify(demoSource) } });
+  const resolved2 = await engine2.resolveUrl({ track });
+  const failed = await engine2.proxy(resolved2.url.slice(STREAM_PREFIX.length), {});
+  assert.equal(failed.status, 502);
+  assert.match(failed.body, /音频上游连接失败/);
 });

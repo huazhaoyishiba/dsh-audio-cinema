@@ -31,7 +31,6 @@ const ICONS = {
   check: '<path d="M5 12l5 5L20 7"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.9-3"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 3"/><path d="M20 20v-4h-4"/>',
-  loader: '<path d="M12 3a9 9 0 1 0 9 9" />',
   external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   chevronDown: '<path d="M6 9l6 6 6-6"/>',
   film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M8 5v14M16 5v14M3 9.5h5M3 14.5h5M16 9.5h5M16 14.5h5"/>',
@@ -58,7 +57,6 @@ function fmtTime(seconds) {
   return hr > 0 ? `${hr}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
 }
 
-const HOT_WORDS = ['周杰伦', '古典钢琴', '民谣', 'Lo-fi', '爵士', '电影原声'];
 const QUALITY_LABELS = { '128k': '标准 128k', '320k': '高品质 320K', flac: '无损 FLAC', flac24bit: 'Hi-Res 24bit' };
 const MODE_LABELS = { list: ['列表循环', 'loop'], single: ['单曲循环', 'single'], shuffle: ['随机播放', 'shuffle'] };
 /** 订阅播放器控制器：任意 emit 都会触发重渲染。 */
@@ -66,12 +64,6 @@ function usePlayerTick(player) {
   const [, tick] = React.useReducer((n) => n + 1, 0);
   React.useEffect(() => player.subscribe(() => tick()), [player]);
   return player.state;
-}
-
-function providerLabel(player, track) {
-  const active = player.state.snapshot?.sources.find((item) => item.id === track.sourceId);
-  const found = active?.providers.find((item) => item.id === track.provider);
-  return found?.name ?? (track.provider || '');
 }
 
 function TrackCover({ track, small = false }) {
@@ -98,7 +90,6 @@ function TrackRow({ player, track, index, list, variant, onRemove }) {
   const isCurrent = !!current && player.keyOf(current) === player.keyOf(track);
   const playing = isCurrent && state.status === 'playing';
   const liked = player.isFavorite(track);
-  const badge = variant === 'favorites' || variant === 'history' ? providerLabel(player, track) : '';
   const activate = () => { if (variant === 'queue') player.playAt(index); else player.playList(list, index); };
   const onKeyDown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } };
   return h('div', { className: `ac-row${isCurrent ? ' is-current' : ''}${variant === 'queue' ? ' ac-queue-row' : ''}`, 'data-index': String(index), role: 'button', tabIndex: 0, onClick: activate, onKeyDown },
@@ -106,7 +97,7 @@ function TrackRow({ player, track, index, list, variant, onRemove }) {
       ? h('span', { className: 'ac-eq', 'aria-label': '正在播放' }, h('i'), h('i'), h('i'))
       : (isCurrent ? h(Icon, { name: 'volume', size: 16 }) : String(index + 1))),
     variant === 'queue' ? h(TrackCover, { track, small: true }) : null,
-    h('div', { className: 'ac-row-main' }, h('div', { className: 'ac-row-title', title: track.title }, track.title, badge ? h('span', { className: 'ac-tag' }, badge) : null), h('div', { className: 'ac-row-sub' }, track.artist || '未知歌手')),
+    h('div', { className: 'ac-row-main' }, h('div', { className: 'ac-row-title', title: track.title }, track.title), h('div', { className: 'ac-row-sub' }, track.artist || '未知歌手')),
     h('div', { className: 'ac-row-album' }, track.album || '—'),
     h('div', { className: 'ac-row-duration' }, track.duration ? fmtTime(track.duration) : '--:--'),
     h('button', { className: `ac-icon-btn ac-like${liked ? ' is-liked' : ''}`, type: 'button', title: liked ? '取消收藏' : '收藏', 'aria-label': liked ? '取消收藏' : '收藏', onClick: (event) => { event.stopPropagation(); player.toggleFavorite(track); } }, h(Icon, { name: liked ? 'heartFilled' : 'heart', size: 17 })),
@@ -119,52 +110,60 @@ function ListColumns() {
     ['#', '歌曲', '歌手', '专辑', '时长', '收藏'].map((name) => h('span', { key: name }, name)));
 }
 
-/** 音乐首页的热门推荐：数据来自宿主 recommend（网易云热歌榜），点击卡片即可播放；音源不支持时静默不显示，加载失败时显示原因并可重试。 */
-function RecommendPanel({ player, rpc, activeId }) {
-  const [rec, setRec] = React.useState({ loading: true, tracks: [], error: '' });
+/** 音乐首页的热门推荐：数据来自宿主 recommend，按当前搜索平台返回该平台自己的榜单/歌单（酷我精选歌单+榜单、酷狗榜单、QQ音乐巅峰榜、网易云音乐榜单），可切换分类，点击卡片即可播放；加载失败时显示原因并可重试。切换平台时由外层 key 重建本组件，已选分类随之重置。 */
+function RecommendPanel({ player, rpc, activeId, provider }) {
+  const [rec, setRec] = React.useState({ loading: true, tracks: [], categories: [], category: '', error: '' });
   const [attempt, setAttempt] = React.useState(0);
+  const [selected, setSelected] = React.useState('');
   React.useEffect(() => {
     let alive = true;
-    if (!rpc || typeof rpc.recommend !== 'function' || !activeId) {
-      setRec({ loading: false, tracks: [], error: '' });
+    if (!provider || !rpc || typeof rpc.recommend !== 'function' || !activeId) {
+      setSelected('');
+      setRec({ loading: false, tracks: [], categories: [], category: '', error: '' });
       return undefined;
     }
     setRec((prev) => ({ ...prev, loading: true, error: '' }));
     let request;
-    try { request = rpc.recommend(); }
-    catch (error) { setRec({ loading: false, tracks: [], error: '' }); return undefined; }
+    try { request = rpc.recommend({ provider, ...(selected ? { category: selected } : {}) }); }
+    catch (error) { setRec({ loading: false, tracks: [], categories: [], category: '', error: '' }); return undefined; }
     Promise.resolve(request).then((result) => {
       if (!alive) return;
-      setRec({ loading: false, tracks: Array.isArray(result?.tracks) ? result.tracks : [], error: '' });
+      const categories = Array.isArray(result?.categories) ? result.categories : [];
+      setRec({
+        loading: false,
+        tracks: Array.isArray(result?.tracks) ? result.tracks : [],
+        categories,
+        category: typeof result?.category === 'string' ? result.category : selected,
+        error: '',
+      });
     }).catch((error) => {
-      if (alive) setRec({ loading: false, tracks: [], error: (error && error.message) || '网络错误' });
+      if (alive) {
+        setRec((prev) => ({
+          loading: false, tracks: [], categories: Array.isArray(prev.categories) ? prev.categories : [],
+          category: prev.category || selected, error: (error && error.message) || '网络错误',
+        }));
+      }
     });
     return () => { alive = false; };
-  }, [activeId, rpc, attempt]);
-  if (rec.loading) {
-    return h('section', { className: 'ac-recommend' },
-      h('div', { className: 'ac-recommend-head' },
-        h('span', { className: 'ac-recommend-title' }, '热门推荐'),
-        h('span', { className: 'ac-recommend-sub' }, '正在加载…')));
-  }
-  if (!rec.tracks.length) {
-    if (!rec.error) return null;
-    return h('section', { className: 'ac-recommend' },
-      h('div', { className: 'ac-recommend-head' },
-        h('span', { className: 'ac-recommend-title' }, '热门推荐'),
-        h('span', { className: 'ac-recommend-sub' }, '加载失败')),
-      h('div', { className: 'ac-recommend-error', role: 'status' },
-        h('span', { className: 'ac-recommend-error-text' }, rec.error),
-        h('button', {
-          type: 'button', className: 'ac-btn ac-btn-ghost',
-          onClick: () => { setRec((prev) => ({ ...prev, loading: true, error: '' })); setAttempt((n) => n + 1); },
-        }, '重试')));
-  }
-  return h('section', { className: 'ac-recommend' },
-    h('div', { className: 'ac-recommend-head' },
-      h('span', { className: 'ac-recommend-title' }, '热门推荐'),
-      h('span', { className: 'ac-recommend-sub' }, '网易云热歌榜 · 点击即播')),
-    h('div', { className: 'ac-recommend-grid' }, rec.tracks.map((track, index) => h('button', {
+  }, [activeId, provider, rpc, attempt, selected]);
+  const categories = Array.isArray(rec.categories) ? rec.categories : [];
+  if (!rec.loading && !rec.error && !rec.tracks.length && !categories.length) return null;
+  const activeCat = selected || rec.category;
+  const tabs = categories.length ? h('div', { className: 'ac-recommend-cats', role: 'tablist', 'aria-label': '推荐榜单' }, categories.map((cat) => h('button', {
+    key: cat.id, type: 'button', role: 'tab', 'aria-selected': activeCat === cat.id,
+    className: `ac-rec-cat${activeCat === cat.id ? ' is-active' : ''}`,
+    onClick: () => { if (cat.id !== activeCat) setSelected(cat.id); },
+  }, cat.name))) : null;
+  const errorBox = rec.error ? h('div', { className: 'ac-recommend-error', role: 'status' },
+    h('span', { className: 'ac-recommend-error-text' }, rec.error),
+    h('button', {
+      type: 'button', className: 'ac-btn ac-btn-ghost',
+      onClick: () => { setRec((prev) => ({ ...prev, loading: true, error: '' })); setAttempt((n) => n + 1); },
+    }, '重试')) : null;
+  const loadingBox = rec.loading ? h('div', { className: 'ac-recommend-loading' },
+    h(Controls.Spinner, { size: 22, color: 'var(--ac-primary)' }),
+    h('span', null, '正在加载推荐…')) : null;
+  const grid = !rec.loading && rec.tracks.length ? h('div', { className: 'ac-recommend-grid' }, rec.tracks.map((track, index) => h('button', {
       key: `${player.keyOf(track)}:${index}`, type: 'button', className: 'ac-rec-card',
       title: `${track.title} - ${track.artist || '未知歌手'}`, onClick: () => player.playList(rec.tracks, index),
     },
@@ -173,7 +172,8 @@ function RecommendPanel({ player, rpc, activeId }) {
       : h(Icon, { name: 'music', size: 18 })),
     h('span', { className: 'ac-rec-meta' },
       h('span', { className: 'ac-rec-title' }, track.title),
-      h('span', { className: 'ac-rec-artist' }, track.artist || '未知歌手'))))));
+      h('span', { className: 'ac-rec-artist' }, track.artist || '未知歌手'))))) : null;
+  return h('section', { className: 'ac-recommend' }, tabs, loadingBox, errorBox, grid);
 }
 
 function SearchView({ player, rpc }) {
@@ -181,17 +181,17 @@ function SearchView({ player, rpc }) {
   const snapshot = state.snapshot;
   if (!snapshot) {
     return h('div', { className: 'ac-empty' },
-      h('div', { className: 'ac-empty-icon is-spinning' }, h(Icon, { name: 'loader', size: 30 })),
+      h(Controls.Spinner, { size: 30, thickness: 3, color: 'var(--ac-primary)' }),
       h('div', { className: 'ac-empty-title' }, state.error || '正在连接音源服务…'),
       state.error ? h('button', { className: 'ac-btn ac-btn-primary', type: 'button', onClick: () => location.reload() }, h('span', null, '重新加载')) : null);
   }
   if (!state.resultKeyword && !state.searching) {
+    const provider = state.provider || '';
     return h('div', { className: 'ac-home' },
-      h(EmptyState, { title: '想听点什么？', desc: '输入歌名、歌手或专辑，稍微停一下就会自动搜索；也可以试试下面的热门推荐。', action: h('div', { className: 'ac-chips' }, HOT_WORDS.map((word) => h('button', { key: word, className: 'ac-chip', type: 'button', onClick: () => { player.setKeyword(word); player.search(); } }, word))) }),
-      h(RecommendPanel, { player, rpc, activeId: snapshot ? snapshot.activeSourceId : '' }));
+      h(RecommendPanel, { key: `${snapshot.activeSourceId || 'none'}:${provider}`, player, rpc, activeId: snapshot ? snapshot.activeSourceId : '', provider }));
   }
   if (state.searching && state.result.length === 0) {
-    return h('div', { className: 'ac-loading' }, h('span', { className: 'ac-spinner' }), h('span', null, `正在搜索 “${state.keyword.trim() || state.resultKeyword}”…`));
+    return h('div', { className: 'ac-loading' }, h(Controls.Spinner, { size: 18, color: 'var(--ac-primary)' }), h('span', null, `正在搜索 “${state.keyword.trim() || state.resultKeyword}”…`));
   }
   if (state.searchError && state.result.length === 0) {
     return h(EmptyState, { icon: 'refresh', title: '搜索失败', desc: state.searchError, action: h('button', { className: 'ac-btn ac-btn-primary', type: 'button', onClick: () => player.search() }, '重试') });
@@ -200,11 +200,6 @@ function SearchView({ player, rpc }) {
     return h(EmptyState, { icon: 'search', title: '没有找到相关歌曲', desc: '换个关键词，或切换搜索平台后再试。', action: h('button', { className: 'ac-btn ac-btn-ghost', type: 'button', onClick: () => player.search() }, '重新搜索') });
   }
   return h(React.Fragment, null,
-    h('div', { className: 'ac-list-head' },
-      h('span', { title: state.resultKeyword }, '搜索结果'),
-      h('span', { className: 'ac-list-count' }, `${state.result.length} 首${state.resultHasMore ? '+' : ''}`),
-      h('button', { className: 'ac-btn ac-btn-primary', type: 'button', onClick: () => player.playList(state.result, 0) },
-        h(Icon, { name: 'play', size: 15 }), '播放全部')),
     state.searchError ? h('div', { className: 'ac-inline-error' }, state.searchError) : null,
     h(ListColumns),
     h('div', { className: 'ac-list' }, state.result.map((track, index) => h(TrackRow, { key: `${player.keyOf(track)}:${index}`, player, track, index, list: state.result, variant: 'search' }))),
@@ -248,7 +243,7 @@ function LoadMore({ hasMore, loading, itemCount, onLoad }) {
   if (!hasMore) return null;
   return h('div', { className: 'ac-more ac-more-auto', ref: sentinelRef, 'aria-live': 'polite' },
     loading
-      ? h('span', { className: 'ac-more-loading' }, h('span', { className: 'ac-spinner' }), h('span', null, '正在加载更多…'))
+      ? h('span', { className: 'ac-more-loading' }, h(Controls.Spinner, { size: 16, color: 'var(--ac-primary)' }), h('span', null, '正在加载更多…'))
       : h('span', { className: 'ac-more-hint' }, '继续向下滚动加载更多'));
 }
 
@@ -290,20 +285,17 @@ function SourceManager({ player, rpc }) {
   const state = player.state;
   const snapshot = state.snapshot;
   const [exporting, setExporting] = React.useState(false);
-  const [notice, setNotice] = React.useState(null);
-  if (!snapshot) return h('div', { className: 'ac-manager-loading' }, h('span', { className: 'ac-spinner' }), h('span', null, '正在读取音源配置…'));
-  const activeSource = snapshot.sources.find((item) => item.id === snapshot.activeSourceId) ?? null;
+  if (!snapshot) return h('div', { className: 'ac-manager-loading' }, h(Controls.Spinner, { size: 18, color: 'var(--ac-set-primary)' }), h('span', null, '正在读取音源配置…'));
   const canExport = snapshot.sources.length > 0 && typeof rpc?.exportSources === 'function';
   const exportSources = async () => {
     if (exporting || !canExport) return;
     setExporting(true);
-    setNotice(null);
     try {
       const backup = await rpc.exportSources();
       Controls.downloadJsonFile(backup, Controls.exportFilename('music'));
-      setNotice({ kind: 'ok', text: `已导出 ${backup.sources.length} 个音源，可通过「导入音源」恢复。` });
+      Controls.message.show(`已导出 ${backup.sources.length} 个音源，可通过「导入音源」恢复。`, 'ok');
     } catch (error) {
-      setNotice({ kind: 'error', text: `导出失败：${error instanceof Error ? error.message : String(error)}` });
+      Controls.message.show(`导出失败：${error instanceof Error ? error.message : String(error)}`, 'error');
     } finally {
       setExporting(false);
     }
@@ -330,8 +322,7 @@ function SourceManager({ player, rpc }) {
   return h('div', { className: 'ac-source-manager', 'data-music-manager': '' },
     h('div', { className: 'ac-manager-bar' },
       h('div', { className: 'ac-manager-summary' },
-        h('strong', null, `已导入 ${snapshot.sources.length} 个音源`),
-        h('span', { title: activeSource ? activeSource.name : '' }, activeSource ? `当前音源：${activeSource.name}` : '尚未启用音源')),
+        h('strong', null, `已导入 ${snapshot.sources.length} 个音源`)),
       h('div', { className: 'ac-manager-actions' },
         h('button', {
           className: 'ac-btn ac-btn-ghost ac-manager-export', type: 'button', 'data-source-export': '',
@@ -343,12 +334,11 @@ function SourceManager({ player, rpc }) {
           type: 'button', 'data-source-import-toggle': '', 'aria-expanded': state.importOpen ? 'true' : 'false',
           disabled: state.importBusy, onClick: () => player.openImport(!state.importOpen),
         }, h(Icon, { name: state.importOpen ? 'close' : 'plus', size: 15 }), h('span', null, state.importOpen ? '收起导入' : '导入音源')))),
-    notice ? h('div', { className: `ac-manager-notice is-${notice.kind}`, role: 'status', 'data-source-export-notice': '' }, notice.text) : null,
-    state.importOpen ? h('div', { className: 'ac-manager-import' }, h(MusicImport, { player })) : null,
-    cards.length
-      ? h('div', { className: 'ac-source-grid' }, cards)
-      : h('div', { className: 'ac-manager-empty' }, '还没有导入音源。点击「导入音源」选择 JS/JSON 文件，或粘贴落雪自定义源地址。'),
-    h('p', { className: 'ac-manager-tip' }, '切换与移除即时生效；移除当前音源后会自动选用其他可用音源。'));
+    h('div', { className: 'ac-manager-scroll' },
+      state.importOpen ? h('div', { className: 'ac-manager-import' }, h(MusicImport, { player })) : null,
+      cards.length
+        ? h('div', { className: 'ac-source-grid' }, cards)
+        : h('div', { className: 'ac-manager-empty' }, '还没有导入音源。点击「导入音源」选择 JS/JSON 文件，或粘贴落雪自定义源地址。')));
 }
 
 function PlayBar({ player }) {
@@ -360,6 +350,18 @@ function PlayBar({ player }) {
   const [drag, setDrag] = React.useState(null);
   const dragRef = React.useRef(null);
   React.useEffect(() => { if (!state.queue.length) { dragRef.current = null; setDrag(null); } }, [state.queue.length]);
+  // 音量滑杆默认收起，点喇叭图标才弹出；点到别处或按 Esc 收起。
+  const [volOpen, setVolOpen] = React.useState(false);
+  const volRef = React.useRef(null);
+  React.useEffect(() => {
+    if (!volOpen) return undefined;
+    const onDown = (event) => {
+      const box = volRef.current;
+      if (box && !box.contains(event.target)) setVolOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [volOpen]);
   const commitDrag = () => {
     if (dragRef.current === null) return;
     const value = dragRef.current;
@@ -388,7 +390,7 @@ function PlayBar({ player }) {
     h('div', { className: 'ac-bar-center' },
       h('div', { className: 'ac-controls' },
         h('button', { className: 'ac-ctl', type: 'button', title: '上一首', 'aria-label': '上一首', disabled: !track, onClick: () => player.prev() }, h(Icon, { name: 'prev', size: 22 })),
-        h('button', { className: `ac-ctl ac-ctl-play${resolving ? ' is-loading' : ''}`, type: 'button', title: playTitle, 'aria-label': playTitle, disabled: !track && state.status !== 'playing', onClick: () => player.togglePlay() }, h(Icon, { name: resolving ? 'loader' : playing ? 'pause' : 'play', size: 24 })),
+        h('button', { className: `ac-ctl ac-ctl-play${resolving ? ' is-loading' : ''}`, type: 'button', title: playTitle, 'aria-label': playTitle, disabled: !track && state.status !== 'playing', onClick: () => player.togglePlay() }, resolving ? h(Controls.Spinner, { size: 24, thickness: 2.5, color: '#ffffff' }) : h(Icon, { name: playing ? 'pause' : 'play', size: 24 })),
         h('button', { className: 'ac-ctl', type: 'button', title: '下一首', 'aria-label': '下一首', disabled: !track, onClick: () => player.next() }, h(Icon, { name: 'next', size: 22 }))),
       h('div', { className: 'ac-progress-row' },
         h('span', { className: `ac-time${state.status === 'error' && track ? ' is-error-text' : ''}`, title: state.status === 'error' ? (state.error || '') : '' }, nowText),
@@ -402,8 +404,29 @@ function PlayBar({ player }) {
         h('span', { className: 'ac-time' }, duration > 0 ? fmtTime(duration) : '--:--'))),
     h('div', { className: 'ac-bar-right' },
       h('button', { className: `ac-ctl ac-ctl-small${state.mode !== 'list' ? ' is-on' : ''}`, type: 'button', title: `播放模式：${modeText}（点击切换）`, 'aria-label': `播放模式：${modeText}（点击切换）`, onClick: () => player.cycleMode() }, h(Icon, { name: modeIcon, size: 20 })),
-      h('button', { className: 'ac-ctl ac-ctl-small', type: 'button', title: state.muted ? '取消静音' : '静音', 'aria-label': state.muted ? '取消静音' : '静音', onClick: () => player.toggleMute() }, h(Icon, { name: state.muted || state.volume === 0 ? 'mute' : 'volume', size: 20 })),
-      h('input', { className: 'ac-volume', type: 'range', min: 0, max: 1, step: 0.01, 'aria-label': '音量', value: volValue, style: { '--fill': `${volValue * 100}%` }, onChange: (event) => player.setVolume(Number(event.target.value)) }),
+      h('div', {
+        className: `ac-vol${volOpen ? ' is-open' : ''}`, ref: volRef,
+        onKeyDown: (event) => { if (event.key === 'Escape' && volOpen) { event.stopPropagation(); setVolOpen(false); } },
+      },
+        h('button', {
+          className: `ac-ctl ac-ctl-small${volOpen ? ' is-lit' : ''}`, type: 'button', title: volOpen ? '收起音量' : '调节音量', 'aria-label': '调节音量',
+          'aria-expanded': volOpen ? 'true' : 'false', onClick: () => setVolOpen((open) => !open),
+        }, h(Icon, { name: state.muted || state.volume === 0 ? 'mute' : 'volume', size: 20 })),
+        volOpen && h('div', { className: 'ac-vol-pop', role: 'group', 'aria-label': '音量调节' },
+          h('span', { className: 'ac-vol-value' }, String(Math.round(volValue * 100))),
+          h('input', {
+            className: 'ac-volume', type: 'range', min: 0, max: 1, step: 0.01, 'aria-label': '音量', title: `音量 ${Math.round(volValue * 100)}%`,
+            value: volValue, style: { '--fill': `${volValue * 100}%` }, onChange: (event) => player.setVolume(Number(event.target.value)),
+          }),
+          h('button', {
+            className: `ac-vol-mute${state.muted || state.volume === 0 ? ' is-muted' : ''}`, type: 'button', title: state.muted ? '取消静音' : '静音', 'aria-label': state.muted ? '取消静音' : '静音',
+            onClick: () => player.toggleMute(),
+          }, h(Icon, { name: state.muted || state.volume === 0 ? 'mute' : 'volume', size: 14 })))),
+      h('button', {
+        className: `ac-ctl ac-ctl-small ac-lyric-toggle${state.floatLyrics ? ' is-lit' : ''}`, type: 'button', disabled: !track,
+        title: !track ? '暂无播放' : state.floatLyrics ? '关闭悬浮歌词' : '悬浮歌词（显示在窗口上层，可拖动）', 'aria-label': '悬浮歌词', 'aria-pressed': state.floatLyrics ? 'true' : 'false',
+        onClick: () => player.toggleFloatLyrics(),
+      }, '词'),
       h('button', { className: `ac-ctl ac-ctl-small${state.queueOpen ? ' is-lit' : ''}`, type: 'button', title: '播放队列', 'aria-label': '播放队列', onClick: () => player.toggleQueue() }, h(Icon, { name: 'queue', size: 20 }))),
   );
 }
@@ -429,7 +452,7 @@ function LyricsOverlay({ player }) {
   const lyricBgStyle = coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, '%22')}")` } : undefined;
   let linesNode;
   if (state.lyrics.loading) {
-    linesNode = h('div', { className: 'ac-lyric-hint' }, h('span', { className: 'ac-spinner ac-spinner-light' }), h('span', null, '正在加载歌词…'));
+    linesNode = h('div', { className: 'ac-lyric-hint' }, h(Controls.Spinner, { size: 16, color: '#ffffff' }), h('span', null, '正在加载歌词…'));
   } else if (!state.lyrics.lines.length) {
     linesNode = h('div', { className: 'ac-lyric-hint' }, state.lyrics.error || '暂无歌词，静静听歌吧');
   } else {
@@ -466,7 +489,7 @@ function QueuePanel({ player }) {
 
 function MusicImport({ player }) {
   return h(Controls.SourceImport, {
-    Icon, busy: player.state.importBusy, error: player.state.importError, onSubmit: player.importSource,
+    Icon, busy: player.state.importBusy, onSubmit: player.importSource,
   });
 }
 
@@ -689,20 +712,16 @@ function SettingsPanel({
     onClick: (event) => setPane('credits', event.currentTarget),
   }, '开源致谢');
   const versionNode = h('span', { className: 'ac-settings-version' }, `音影院 ${versionLabel}`);
-  const footerRight = creditsOpen || isManager
+  const footerRight = creditsOpen
     ? versionNode
-    : h('div', { className: 'ac-settings-foot-links' }, creditsTrigger, versionNode);
+    : isManager ? null : h('div', { className: 'ac-settings-foot-links' }, creditsTrigger, versionNode);
   const footerNote = creditsOpen
     ? '点击项目主页或许可证全文，将在新窗口打开。'
-    : isManager ? '更改即时生效，配置保存在本机。' : '更改即时生效，偏好保存在本机。';
+    : isManager ? '' : '更改即时生效，偏好保存在本机。';
   const paneTitle = creditsOpen ? '开源致谢' : managingMusic ? '音源管理' : managingFilm ? '站点管理' : '设置';
   const paneSubtitle = creditsOpen
     ? '感谢开源社区 · 项目来源与许可'
-    : managingMusic
-      ? '导入、切换或移除音乐音源 · 更改即时生效'
-      : managingFilm
-        ? '导入、切换、启停或移除影视站点 · 更改即时生效'
-        : '音乐与影视偏好';
+    : isManager ? '' : '音乐与影视偏好';
 
   const filmError = film.fatal
     ? h('div', { className: 'ac-setting-row', role: 'alert' },
@@ -742,7 +761,7 @@ function SettingsPanel({
           : h('span', { className: 'ac-settings-mark', 'aria-hidden': 'true' }, h(Icon, { name: 'settings', size: 20 })),
         h('div', null,
           h('h2', { className: 'ac-settings-title', id: 'ac-settings-title' }, paneTitle),
-          h('p', { className: 'ac-settings-subtitle' }, paneSubtitle))),
+          paneSubtitle ? h('p', { className: 'ac-settings-subtitle' }, paneSubtitle) : null)),
       h('button', {
         ref: closeRef,
         className: 'ac-settings-close',
@@ -761,12 +780,11 @@ function SettingsPanel({
             : h(React.Fragment, null,
               section('音乐', h(React.Fragment, null, qualityRow, musicSourceBlock)),
               section('影视', h(React.Fragment, null,
-                hasEnabledSite && filmScopeRow, hasEnabledSite && filmSiteRow, filmSourceBlock, filmError,
-                film.error ? h('div', { className: 'ac-manager-notice is-error', role: 'alert' }, film.error) : null)),
+                hasEnabledSite && filmScopeRow, hasEnabledSite && filmSiteRow, filmSourceBlock, filmError)),
               section('工作区', returnRow))),
-    h('div', { className: 'ac-settings-foot' },
-      h('span', { className: 'ac-settings-foot-note' }, footerNote),
-      footerRight)));
+    !isManager ? h('div', { className: 'ac-settings-foot' },
+      footerNote ? h('span', { className: 'ac-settings-foot-note' }, footerNote) : null,
+      footerRight) : null));
 }
 
 function MusicShell({ player, rpc, onOpenFilm, settingsOpen, onOpenSettings }) {
@@ -800,7 +818,6 @@ function MusicShell({ player, rpc, onOpenFilm, settingsOpen, onOpenSettings }) {
     state.lyricsOpen && h(LyricsOverlay, { player }),
     h(QueuePanel, { player }),
     !settingsOpen && snapshot && snapshot.sources.length ? h(ImportModal, { player }) : null,
-    h('div', { className: 'ac-toasts', role: 'status', 'aria-live': 'polite' }, state.toasts.map((item) => h('div', { key: item.id, className: `ac-toast${item.kind === 'error' ? ' is-error' : ''}` }, item.text))),
   );
 }
 
@@ -891,5 +908,6 @@ export function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
       confirmText: '切换', cancelText: '取消',
       onConfirm: confirmSwitchToFilm, onCancel: cancelSwitch,
     }),
+    h(Controls.MessageStack),
   );
 }

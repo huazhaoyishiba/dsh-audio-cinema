@@ -108,6 +108,38 @@ test('播放器：初始化、搜索、追加分页与状态同步', async () =>
   stop();
 });
 
+test('播放器：新搜索立即清空旧结果，失败后不再残留上一次列表', async () => {
+  const { rpc } = makeRpc();
+  const audio = fakeAudio();
+  const player = createPlayer({ rpc, audio });
+  const stop = player.bind();
+  await player.init();
+  player.setKeyword('青丝');
+  await player.search();
+  assert.equal(player.state.result.length, 2);
+  assert.equal(player.state.resultHasMore, true);
+  assert.equal(player.state.resultKeyword, '青丝');
+
+  let failSearch;
+  rpc.search = () => new Promise((_, reject) => {
+    failSearch = () => reject(new Error('无法连接上游服务：ECONNRESET'));
+  });
+  const pending = player.search();
+  assert.equal(player.state.searching, true);
+  assert.equal(player.state.result.length, 0, '发起新搜索时立刻清空旧列表');
+  assert.equal(player.state.resultHasMore, false);
+  assert.equal(player.state.resultPage, 0);
+  assert.equal(player.state.resultKeyword, '青丝');
+
+  failSearch();
+  await pending;
+  assert.equal(player.state.searching, false);
+  assert.equal(player.state.result.length, 0, '搜索失败后不保留旧关键词数据');
+  assert.equal(player.state.resultKeyword, '青丝');
+  assert.match(player.state.searchError, /无法连接上游服务：ECONNRESET/);
+  stop();
+});
+
 test('播放器：输入即自动搜索，防抖、输入法组合与并发覆盖', async () => {
   const { rpc, calls } = makeRpc();
   const pending = [];
@@ -224,6 +256,29 @@ test('播放器：从歌词页操作队列时切歌保留歌词页，移除最�
   player.removeFromQueue(0);
   assert.equal(player.state.lyricsOpen, false);
   assert.equal(player.state.queueOpen, true);
+});
+
+test('播放器：悬浮歌词是独立开关，不打开歌词详情页；没有歌曲时不打开，清空队列后自动关闭', async () => {
+  const { rpc } = makeRpc();
+  const player = createPlayer({ rpc, audio: fakeAudio() });
+  await player.init();
+  player.toggleFloatLyrics(true);
+  assert.equal(player.state.floatLyrics, false, '没有歌曲时不打开悬浮歌词');
+  player.playList([trackA, trackB]);
+  await settle();
+  player.toggleFloatLyrics();
+  assert.equal(player.state.floatLyrics, true);
+  assert.equal(player.state.lyricsOpen, false, '“词”只开悬浮歌词，不进入歌词详情页');
+  player.toggleLyrics(true);
+  assert.equal(player.state.floatLyrics, true, '歌词详情页与悬浮歌词互不影响');
+  assert.equal(player.state.lyricsOpen, true);
+  player.removeFromQueue(0);
+  await settle();
+  assert.equal(player.currentTrack().id, trackB.id);
+  assert.equal(player.state.floatLyrics, true, '切歌后悬浮歌词保持开启');
+  player.removeFromQueue(0);
+  assert.equal(player.state.floatLyrics, false, '清空队列后自动关闭悬浮歌词');
+  assert.equal(player.state.lyricsOpen, false);
 });
 
 test('播放器：歌词响应补出的封面回填当前歌曲、历史、收藏并持久化', async () => {

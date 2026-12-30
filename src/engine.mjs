@@ -8,30 +8,28 @@ import { LxManager, looksLikeLxScript, parseLxMeta, lxSourceId, buildLxConfig } 
 import { searchLx, lxItemToTrack, LX_SEARCH_PROVIDERS } from './music/lx-sdk.mjs';
 import { fetchLxCover, fetchLxLyric } from './music/lx-media.mjs';
 import { createLxPlayback, pickQuality } from './music/lx-playback.mjs';
+import { fetchKuwoHome, fetchKuwoPlaylist, fetchKuwoChart, KUWO_CHART_LIMIT } from './music/kuwo-charts.mjs';
+import { fetchProviderCharts, PROVIDER_CHART_IDS } from './music/provider-charts.mjs';
+import { directAudioFetch } from './direct-fetch.mjs';
 
 export { pickQuality };
-// 热门推荐兜底源：部分网络直连 music.163.com 会被重置，此时改走公开的 Meting 镜像取同一张网易云热歌榜。
-const NETEASE_CHART_MIRROR = 'https://api.injahow.cn/meting/?server=netease&type=playlist&id=3778678';
-
-/** 从 Meting 返回的播放/歌词地址里还原网易云歌曲 id。 */
-function mirrorSongId(song) {
-  for (const field of ['url', 'lrc']) {
-    const value = typeof song?.[field] === 'string' ? song[field] : '';
-    const match = value.match(/[?&]id=(\d+)/);
-    if (match) return Number(match[1]);
-  }
-  return 0;
-}
-
-/** 镜像兜底时封面仍指向网易云 CDN（部分网络同样不可达），改由公共图片代理取回。 */
-function mirrorCover(url, size = 88) {
-  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
-  return `https://wsrv.nl/?url=${encodeURIComponent(url)}&w=${size}&h=${size}&fit=cover&output=jpg`;
-}
 
 const MAX_TICKETS = 512;
 const MAX_FAVORITES = 500;
 const MAX_HISTORY = 200;
+const MAX_RECOMMEND_TRACKS = 100;
+// 首页精选歌单分组：ID 来自酷我首页/Banner 的公开歌单入口；组内多个歌单并行拉取后合并去重。
+const RECOMMEND_PLAYLIST_GROUPS = [
+  { id: 'daily', name: '每日推荐', playlistIds: ['1082685104'] },
+  { id: 'douyin-hot', name: '抖音热歌', playlistIds: ['3486842676', '3462553614', '3387576633'] },
+  { id: 'variety', name: '综艺热歌', playlistIds: ['3707617078', '3704293915'] },
+  { id: 'douyin-hit', name: '热门盘点', playlistIds: ['3389667688', '3377853777'] },
+  { id: 'rap', name: '说唱现场', playlistIds: ['3710650358'] },
+  { id: 'guofeng', name: '抖音国风', playlistIds: ['3394274010'] },
+  { id: 'heal', name: '治愈氛围', playlistIds: ['3395531284'] },
+  { id: 'ktv', name: 'KTV热唱', playlistIds: ['3469932009', '3465367986'] },
+  { id: 'english', name: '英文BGM', playlistIds: ['3435299736'] },
+];
 
 export function trackKey(track) {
   return `${track.provider ?? ''}|${track.id}`;
@@ -81,12 +79,16 @@ function absolute(url, base) {
   try { return new URL(url, base).toString(); } catch { return ''; }
 }
 
-export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeoutMs = 15000, now = Date.now, streamTtlMs = 6 * 3600 * 1000, lx = null }) {
+export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeoutMs = 15000, now = Date.now, streamTtlMs = 6 * 3600 * 1000, lx = null, directFetch = undefined }) {
   let state = null;
   const tickets = new Map();
   let queue = Promise.resolve();
   let initialized = null;
   const lxManager = lx ?? new LxManager({ fetchImpl, requestTimeoutMs: Math.max(timeoutMs, 30000) });
+  // 仅当使用真实网络请求时启用直连兜底；测试注入的 fetchImpl 保持原有语义。
+  const directFetcher = directFetch === undefined
+    ? (fetchImpl === globalThis.fetch ? directAudioFetch : null)
+    : directFetch;
 
   const playback = createLxPlayback({ manager: lxManager, fetchImpl, timeoutMs, now, streamTtlMs });
 
@@ -454,97 +456,104 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
       return parseSearchResult(result);
     },
 
-    /** 热门推荐：取网易云热歌榜（只用于首页展示；播放仍走当前 LX 音源的 wy 平台脚本解析）。 */
-    async recommend() {
+    /**
+     * 热门推荐：按当前搜索平台（provider）返回该平台自己的榜单/歌单。
+     * - kw：酷我首页榜单 + 官方精选歌单分组（默认每日推荐 20 首，部分分类合并多个歌单；榜单分类走 kbangserver 一次取 20 首）；
+     * - kg / tx / wy：各自平台榜单（见 music/provider-charts.mjs），默认每榜 20 首。
+     * 只用于首页展示，播放走当前 LX 音源对应平台的脚本。
+     */
+    async recommend(input = {}) {
       await ensure();
       const entry = state.sources.find((item) => item.config.id === state.activeSourceId) || null;
       const config = entry?.config;
-      const empty = { tracks: [], page: 1, hasMore: false, keyword: '', sourceId: config?.id || '', provider: '' };
+      const empty = { tracks: [], page: 1, hasMore: false, keyword: '', sourceId: config?.id || '', provider: '', categories: [], category: '' };
       if (!config) return empty;
       const providers = (config.providers || []).map((p) => p.id);
-      if (config.kind !== 'lx' || !providers.includes('wy')) return empty;
-      const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
-      let payload = null;
-      let failure = null;
-      const tryLoad = (url, timeout, headers) => upstreamJson(fetchImpl, url, { timeoutMs: timeout, maxBytes: 2 * 1024 * 1024, headers });
-      try {
-        payload = await tryLoad('https://music.163.com/api/v6/playlist/detail?id=3778678&n=20', Math.min(Math.max(timeoutMs, 3000), 6000), {
-          'User-Agent': userAgent,
-          Referer: 'https://music.163.com/',
-          Accept: 'application/json, text/plain, */*',
-        });
-      } catch (primaryError) {
+      const provider = typeof input?.provider === 'string' ? input.provider.trim() : '';
+      if (config.kind !== 'lx' || !provider || !providers.includes(provider)) return empty;
+      const pageTimeout = Math.min(Math.max(timeoutMs, 5000), 12000);
+      if (PROVIDER_CHART_IDS.includes(provider)) {
+        let result;
         try {
-          payload = await tryLoad(NETEASE_CHART_MIRROR, Math.max(timeoutMs, 10000), {
-            'User-Agent': userAgent,
-            Accept: 'application/json, text/plain, */*',
+          result = await fetchProviderCharts(provider, {
+            category: typeof input?.category === 'string' ? input.category : '',
+            fetchImpl,
+            timeoutMs: pageTimeout,
           });
-        } catch (mirrorError) {
-          failure = mirrorError;
+        } catch (error) {
+          throw new UpstreamError('热门推荐加载失败：' + (error instanceof Error ? error.message : '网络错误'));
         }
+        const tracks = [];
+        for (const item of result.items) {
+          const track = lxItemToTrack(provider, item, config.id);
+          if (!track) continue;
+          tracks.push(track);
+          if (tracks.length >= MAX_RECOMMEND_TRACKS) break;
+        }
+        return { tracks, page: 1, hasMore: false, keyword: '', sourceId: config.id, provider, categories: result.categories, category: result.category };
       }
-      if (!payload) {
-        throw new UpstreamError('热门推荐加载失败：' + (failure instanceof Error ? failure.message : '网络错误'));
+      if (provider !== 'kw') return empty;
+      let home;
+      try {
+        home = await fetchKuwoHome({ fetchImpl, timeoutMs: pageTimeout });
+      } catch (error) {
+        throw new UpstreamError('热门推荐加载失败：' + (error instanceof Error ? error.message : '网络错误'));
       }
-      const tracks = [];
-      if (Array.isArray(payload)) {
-        // Meting 镜像： [{ name, artist, url, pic, lrc }]，url 形如 ...&type=url&id=<歌曲id>
-        for (const song of payload) {
-          if (!song || typeof song.name !== 'string' || !song.name) continue;
-          const songmid = mirrorSongId(song);
-          if (!songmid) continue;
-          const cover = mirrorCover(song.pic);
-          const item = {
-            singer: typeof song.artist === 'string' ? song.artist : '',
-            name: song.name,
-            albumName: '',
-            albumId: '',
-            source: 'wy',
-            interval: 0,
-            songmid,
-            img: cover,
-            lrc: null,
-            types: [],
-            _types: {},
-            typeUrl: {},
-          };
-          const track = lxItemToTrack('wy', item, config.id);
-          if (track) tracks.push(track);
-          if (tracks.length >= 12) break;
+      const available = new Set(home.playlists.map((item) => item.id));
+      const groups = RECOMMEND_PLAYLIST_GROUPS
+        .map((group) => ({ ...group, playlistIds: group.playlistIds.filter((id) => available.has(id)) }))
+        .filter((group) => group.playlistIds.length);
+      const categories = [
+        ...groups.map((group) => ({ id: group.id, name: group.name })),
+        ...home.charts.map((chart) => ({ id: chart.id, name: chart.name })),
+      ].slice(0, 20);
+      if (!categories.length) throw new UpstreamError('热门推荐加载失败：榜单暂无数据');
+      const wanted = typeof input?.category === 'string' ? input.category.trim() : '';
+      const category = categories.some((item) => item.id === wanted) ? wanted : categories[0].id;
+      let items = [];
+      const group = groups.find((item) => item.id === category);
+      if (group) {
+        const results = await Promise.allSettled(group.playlistIds.map((id) => fetchKuwoPlaylist(id, {
+          fetchImpl, timeoutMs: Math.min(Math.max(timeoutMs, 8000), 15000),
+        })));
+        const seen = new Set();
+        for (const result of results) {
+          if (result.status !== 'fulfilled') continue;
+          for (const item of result.value.items) {
+            if (seen.has(item.rid)) continue;
+            seen.add(item.rid);
+            items.push(item);
+            if (items.length >= MAX_RECOMMEND_TRACKS) break;
+          }
+          if (items.length >= MAX_RECOMMEND_TRACKS) break;
+        }
+        if (!items.length) {
+          const failed = results.find((result) => result.status === 'rejected');
+          const reason = failed?.reason instanceof Error ? failed.reason.message : '歌单暂无曲目';
+          throw new UpstreamError('推荐歌单加载失败：' + reason);
         }
       } else {
-        const list = payload && payload.playlist && Array.isArray(payload.playlist.tracks) ? payload.playlist.tracks : [];
-        for (const song of list) {
-          if (!song || song.id === undefined || song.id === null || !song.name) continue;
-          const ar = Array.isArray(song.ar) ? song.ar : [];
-          const al = song.al || {};
-          const types = [];
-          const typeMap = {};
-          const add = (type, size) => { if (size) { types.push({ type, size: String(size) }); typeMap[type] = { size: String(size) }; } };
-          add('128k', song.l && song.l.size);
-          add('320k', song.h && song.h.size);
-          add('flac', song.sq && song.sq.size);
-          add('flac24bit', song.hr && song.hr.size);
-          const item = {
-            singer: ar.map((a) => a && a.name).filter(Boolean).join('、'),
-            name: song.name,
-            albumName: al.name || '',
-            albumId: al.id || '',
-            source: 'wy',
-            interval: Math.round((Number(song.dt) || 0) / 1000),
-            songmid: song.id,
-            img: al.picUrl || null,
-            lrc: null,
-            types,
-            _types: typeMap,
-            typeUrl: {},
-          };
-          const track = lxItemToTrack('wy', item, config.id);
-          if (track) tracks.push(track);
-          if (tracks.length >= 12) break;
+        const chart = home.charts.find((item) => item.id === category);
+        if (chart) {
+          try {
+            const full = await fetchKuwoChart(category, {
+              fetchImpl, timeoutMs: Math.min(Math.max(timeoutMs, 5000), 12000), limit: KUWO_CHART_LIMIT,
+            });
+            items = full.items;
+          } catch {
+            // 榜单接口偶发失败时退回首页内嵌的 8 首，至少保证分类仍可播放。
+            items = chart.items;
+          }
         }
       }
-      return { tracks, page: 1, hasMore: false, keyword: '', sourceId: config.id, provider: 'wy' };
+      const tracks = [];
+      for (const item of items) {
+        const track = lxItemToTrack('kw', item, config.id);
+        if (!track) continue;
+        tracks.push(track);
+        if (tracks.length >= MAX_RECOMMEND_TRACKS) break;
+      }
+      return { tracks, page: 1, hasMore: false, keyword: '', sourceId: config.id, provider: 'kw', categories, category };
     },
 
     async resolveUrl(raw, { allowToggleSource = true } = {}) {
@@ -655,8 +664,18 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
         upstream = await fetchImpl(ticket.url, { method: 'GET', headers, redirect: 'follow', signal });
       } catch (error) {
         if (signal?.aborted) return null;
-        playback.invalidate(ticket.cacheEntry);
-        return { status: 502, headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: '音频上游连接失败，请稍后重试。' };
+        if (directFetcher) {
+          try {
+            upstream = await directFetcher(ticket.url, { method: 'GET', headers, redirect: 'follow', signal });
+          } catch {
+            if (signal?.aborted) return null;
+            upstream = null;
+          }
+        }
+        if (!upstream) {
+          playback.invalidate(ticket.cacheEntry);
+          return { status: 502, headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: '音频上游连接失败，请稍后重试。' };
+        }
       }
       if (!upstream.ok && upstream.status !== 206) {
         await upstream.body?.cancel?.().catch(() => {});

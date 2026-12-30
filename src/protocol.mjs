@@ -150,6 +150,36 @@ export function parseSearchResult(value) {
   };
 }
 
+export function parseRecommendInput(value) {
+  if (value === undefined || value === null) return {};
+  object(value, '推荐参数');
+  const out = {};
+  if (value.provider !== undefined && value.provider !== null && value.provider !== '') {
+    out.provider = text(value.provider, '平台', 1, 64);
+  }
+  if (value.category !== undefined && value.category !== null && value.category !== '') {
+    out.category = text(value.category, '推荐分类', 1, 32);
+  }
+  return out;
+}
+
+export function parseRecommendResult(value) {
+  const base = parseSearchResult(value);
+  if (!Array.isArray(value.categories) || value.categories.length > 20) throw new TypeError('推荐分类无效');
+  const categories = value.categories.map((entry) => {
+    object(entry, '推荐分类');
+    return {
+      id: text(entry.id, '分类编号', 1, 32),
+      name: text(entry.name, '分类名称', 1, 40),
+    };
+  });
+  return {
+    ...base,
+    categories,
+    category: optionalText(value.category, '当前分类', 32),
+  };
+}
+
 export function parseResolveInput(value) {
   object(value, '播放参数');
   const out = { track: parseTrack(value.track) };
@@ -410,7 +440,7 @@ const METHODS = [
   { method: 'state', parameters: [], result: ['state:result', parseSnapshot] },
   { method: 'action', parameters: [['input', parseAction]], result: ['action:result', parseSnapshot] },
   { method: 'search', parameters: [['input', parseSearchInput]], result: ['search:result', parseSearchResult] },
-  { method: 'recommend', parameters: [], result: ['recommend:result', parseSearchResult] },
+  { method: 'recommend', parameters: [['input', parseRecommendInput]], result: ['recommend:result', parseRecommendResult] },
   { method: 'resolve', parameters: [['input', parseResolveInput]], result: ['resolve:result', parseResolveResult] },
   { method: 'lyric', parameters: [['input', parseLyricInput]], result: ['lyric:result', parseLyricResult] },
   { method: 'exportSources', parameters: [], result: ['exportSources:result', parseSourceExport] },

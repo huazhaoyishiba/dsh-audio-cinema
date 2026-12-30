@@ -298,7 +298,8 @@ async function searchTx(keyword, page, limit, ctx) {
   throw lastError ?? new UpstreamError('QQ音乐搜索失败');
 }
 
-function eapiParams(apiPath, data) {
+/** 网易云 eapi 参数加密（AES-128-ECB + 接口路径校验摘要），返回大写十六进制串。 */
+export function eapiParams(apiPath, data) {
   const text = JSON.stringify(data);
   const digest = md5(`nobody${apiPath}use${text}md5forencrypt`);
   const message = `${apiPath}-36cd479b6b5-${text}-36cd479b6b5-${digest}`;

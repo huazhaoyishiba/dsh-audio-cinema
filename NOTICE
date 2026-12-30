@@ -55,4 +55,11 @@ SPDX-License-Identifier: MIT（本项目自身代码，见 LICENSE）
    与 playUrl（json: 解析 / 地址拼接）行为，是依据其公开的数据库结构与接口行为观察做的
    独立兼容实现。zyfun 的许可全文见其仓库。
 
+4. react-spinners
+   项目地址：https://github.com/davidhu2000/react-spinners
+   许可：MIT License（SPDX: MIT）
+   版权：Copyright (c) 2017 David Hu
+   以 npm 包 react-spinners@0.20.0 引入 ClipLoader，由 esbuild 打包为片段并内联进
+   构建产物 lib/client.js（图片/加载指示器统一组件）；许可全文见 vendor/react-spinners.LICENSE。
+
 Apache License 2.0 全文：https://www.apache.org/licenses/LICENSE-2.0

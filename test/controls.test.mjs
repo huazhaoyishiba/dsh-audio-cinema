@@ -6,7 +6,7 @@ globalThis.React = {
   createElement(type, props, ...children) { return { type, props, children: children.flat() }; },
   useRef(value) { return { current: value }; },
 };
-const { Toolbar, sourceFileError, ConfirmDialog, OpenSourceCredits, OPEN_SOURCE_CREDITS } = await import('../src/controls.mjs');
+const { Toolbar, sourceFileError, ConfirmDialog, OpenSourceCredits, OPEN_SOURCE_CREDITS, message, MessageStack } = await import('../src/controls.mjs');
 delete globalThis.React;
 
 for (const film of [false, true]) {
@@ -126,6 +126,63 @@ test('切换确认弹框关闭时不渲染，打开时给出播放提示并可�
     confirm.props.onClick();
     assert.deepEqual(actions, ['cancel', 'cancel', 'confirm']);
   } finally {
+    delete globalThis.React;
+  }
+});
+
+test('全局轻提示统一队列：同组替换、按级别自动消失、最多保留三条', async () => {
+  message.clear();
+  const seen = [];
+  const off = message.subscribe((items) => seen.push(items.map((item) => item.id)));
+  try {
+    const first = message.show('已导出 1 个音源，可通过「导入音源」恢复。', 'ok', { group: 'music-export', duration: 80 });
+    assert.ok(first);
+    assert.equal(message.items.length, 1);
+    const second = message.show('导出失败：磁盘已满', 'error', { group: 'music-export', duration: 25 });
+    assert.equal(message.items.length, 1);
+    assert.equal(message.items[0].id, second, '同组提示应替换旧提示，不叠加显示');
+    assert.equal(message.items[0].kind, 'error');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(message.items.length, 0, '错误提示应按设定时长自动消失');
+
+    message.show('第一条', 'info', { duration: 5000 });
+    message.show('第二条', 'warn', { duration: 5000 });
+    message.show('第三条', 'ok', { duration: 5000 });
+    message.show('第四条', 'error', { duration: 5000 });
+    assert.deepEqual(message.items.map((item) => item.text), ['第二条', '第三条', '第四条']);
+    assert.ok(seen.length >= 4, '订阅者应收到队列变化通知');
+    message.clear();
+    assert.equal(message.items.length, 0);
+  } finally {
+    message.clear();
+    off();
+  }
+});
+
+test('全局 MessageStack 在应用根部渲染轻提示，并区分成功、警告与错误角色', () => {
+  globalThis.React = {
+    createElement(type, props, ...children) { return { type, props, children: children.flat() }; },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}]; },
+    useEffect() {},
+  };
+  try {
+    message.clear();
+    assert.equal(MessageStack(), null);
+    message.show('导出成功', 'ok', { duration: 5000 });
+    message.show('导入警告', 'warn', { duration: 5000 });
+    message.show('导入失败', 'error', { duration: 5000 });
+    const tree = MessageStack();
+    assert.equal(tree.props.className, 'ac-message-layer');
+    assert.equal(tree.props['data-message-layer'], '');
+    assert.equal(tree.children.length, 3);
+    assert.equal(tree.children[0].props.className, 'ac-message is-ok');
+    assert.equal(tree.children[0].props.role, 'status');
+    assert.equal(tree.children[1].props.className, 'ac-message is-warn');
+    assert.equal(tree.children[2].props.className, 'ac-message is-error');
+    assert.equal(tree.children[2].props.role, 'alert');
+    assert.equal(tree.children[2].children[0].children[0], '✕');
+  } finally {
+    message.clear();
     delete globalThis.React;
   }
 });
