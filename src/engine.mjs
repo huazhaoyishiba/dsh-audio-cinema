@@ -96,6 +96,9 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
   const tickets = new Map();
   let queue = Promise.resolve();
   let initialized = null;
+  let disposed = false;
+  // mutate 串行执行，同一时间只有一批待提交的音源。
+  let staging = null;
   const lxManager = lx ?? new LxManager({ fetchImpl, requestTimeoutMs: Math.max(timeoutMs, 30000) });
   // 仅当使用真实网络请求时启用直连兜底；测试注入的 fetchImpl 保持原有语义。
   const directFetcher = directFetch === undefined
@@ -131,14 +134,38 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
     };
   }
 
+  function releaseStaging() {
+    if (!staging) return;
+    for (const inst of staging.values()) if (inst) lxManager.disposeInstance(inst);
+    staging.clear();
+  }
+
   function mutate(action, fn) {
     const run = queue.then(async () => {
       await ensure();
+      if (disposed) throw new Error('音乐引擎已关闭');
       const next = structuredClone(state);
-      await fn(next);
-      await save(next);
-      if (action.type === 'source.import' || action.type === 'source.remove') playback.clear();
+      // 准备阶段只创建候选 Worker。配置保存成功后才替换或移除旧实例。
+      const workers = new Map();
+      staging = workers;
+      try {
+        await fn(next, workers);
+        if (disposed) throw new Error('音乐引擎已关闭');
+        await save(next);
+      } catch (error) {
+        releaseStaging();
+        throw error;
+      } finally {
+        staging = null;
+      }
+      if (disposed) throw new Error('音乐引擎已关闭');
       state = next;
+      if (action.type === 'source.import' || action.type === 'source.remove') playback.clear();
+      for (const [id, inst] of workers) {
+        // 等待存储时若候选实例已退出，交由 ensure 按已保存脚本懒启动。
+        if (inst && !inst.dead) lxManager.install(id, inst);
+        else lxManager.remove(id);
+      }
       return snapshot();
     });
     queue = run.catch(() => {});
@@ -285,42 +312,40 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
     catch (error) { throw new Error(`导入失败：${error instanceof Error ? error.message : String(error)}`); }
   }
 
-  async function applyMusicBackup(next, backup) {
-    const prepared = [];
-    const created = [];
-    try {
-      for (const source of backup.sources) {
-        if (source.kind === 'config') {
-          prepared.push({ entry: { config: source.config, origin: source.origin, importedAt: now() } });
-          continue;
-        }
-        const meta = parseLxMeta(source.script);
-        const inst = lxManager.create(source.script, { ...meta, rawScript: source.script });
-        created.push(inst);
-        const caps = await inst.ready;
-        const config = buildLxConfig(source.script, meta, source.id, source.originUrl);
-        config.providers = caps.providers;
-        config.providerQualitys = caps.providerQualitys;
-        config.qualitys = caps.qualitys;
-        prepared.push({ entry: { config, origin: source.origin, importedAt: now() }, lxInst: inst });
-      }
-    } catch (error) {
-      for (const inst of created) {
-        try { lxManager.disposeInstance(inst); } catch { /* 忽略清理异常 */ }
-      }
-      throw new Error(`导入失败：${error instanceof Error ? error.message : String(error)}`);
-    }
-    for (const item of prepared) {
-      const config = item.entry.config;
-      const index = next.sources.findIndex((existing) => existing?.config?.id === config.id);
-      if (config.kind === 'lx') lxManager.install(config.id, item.lxInst);
-      else if (index >= 0 && next.sources[index]?.config?.kind === 'lx') lxManager.remove(config.id);
-      if (index >= 0) next.sources[index] = item.entry;
-      else next.sources.push(item.entry);
+  async function prepareLxSource(script, originUrl, workers, savedId) {
+    if (disposed) throw new Error('音乐引擎已关闭');
+    const meta = parseLxMeta(script);
+    const id = savedId ?? lxSourceId(originUrl, meta);
+    const inst = lxManager.create(script, { ...meta, rawScript: script });
+    workers.set(id, inst);
+    let caps;
+    try { caps = await inst.ready; }
+    catch (error) { throw new Error('导入失败：' + (error instanceof Error ? error.message : String(error))); }
+    const config = buildLxConfig(script, meta, id, originUrl);
+    config.providers = caps.providers;
+    config.providerQualitys = caps.providerQualitys;
+    config.qualitys = caps.qualitys;
+    return config;
+  }
+
+  function putSource(next, workers, config, origin) {
+    const index = next.sources.findIndex((item) => item.config.id === config.id);
+    if (config.kind !== 'lx' && next.sources[index]?.config.kind === 'lx') workers.set(config.id, null);
+    const entry = { config, origin, importedAt: now() };
+    if (index >= 0) next.sources[index] = entry;
+    else next.sources.push(entry);
+  }
+
+  async function applyMusicBackup(next, backup, workers) {
+    let lastId;
+    for (const source of backup.sources) {
+      const config = source.kind === 'config' ? source.config
+        : await prepareLxSource(source.script, source.originUrl, workers, source.id);
+      putSource(next, workers, config, source.origin);
+      lastId = config.id;
     }
     const wanted = backup.activeSourceId && next.sources.some((entry) => entry.config.id === backup.activeSourceId)
-      ? backup.activeSourceId
-      : prepared[prepared.length - 1].entry.config.id;
+      ? backup.activeSourceId : lastId;
     next.activeSourceId = wanted;
     const active = next.sources.find((entry) => entry.config.id === wanted);
     next.settings.quality = pickQuality(next.settings.quality, active?.config.qualitys ?? []);
@@ -340,12 +365,7 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
 
     async dispatch(rawAction) {
       const action = parseAction(rawAction);
-      const backup = action.type === 'source.import' && !action.input.url ? parseMusicBackupText(action.input.text) : null;
-      return mutate(action, async (next) => {
-        if (backup) {
-          await applyMusicBackup(next, backup);
-          return;
-        }
+      return mutate(action, async (next, workers) => {
         switch (action.type) {
           case 'source.import': {
             let body;
@@ -360,43 +380,18 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
             } else body = action.input.text;
             const fetchedBackup = parseMusicBackupText(body);
             if (fetchedBackup) {
-              await applyMusicBackup(next, fetchedBackup);
+              await applyMusicBackup(next, fetchedBackup, workers);
               return;
             }
             if (Buffer.byteLength(body, 'utf8') > MAX_CONFIG_BYTES) throw new Error('音源配置过大（上限 512 KB）');
-            if (looksLikeLxScript(body)) {
-              // 落雪音乐自定义源：在隔离 Worker 中执行脚本，用 inited 声明决定平台与音质。
-              const meta = parseLxMeta(body);
-              const id = lxSourceId(action.input.url || '', meta);
-              const inst = lxManager.create(body, { ...meta, rawScript: body });
-              let caps;
-              try { caps = await inst.ready; }
-              catch (error) {
-                lxManager.disposeInstance(inst);
-                throw new Error(`导入失败：${error.message}`);
-              }
-              lxManager.install(id, inst);
-              const config = buildLxConfig(body, meta, id, action.input.url || '');
-              config.providers = caps.providers;
-              config.providerQualitys = caps.providerQualitys;
-              config.qualitys = caps.qualitys;
-              const entry = { config, origin: action.input.url ? { type: 'url', url: action.input.url } : { type: 'text' }, importedAt: now() };
-              const index = next.sources.findIndex((item) => item.config.id === config.id);
-              if (index >= 0) next.sources[index] = entry;
-              else next.sources.push(entry);
-              next.activeSourceId = config.id;
-              next.settings.quality = pickQuality(next.settings.quality, config.qualitys);
-              return;
-            }
+            const origin = action.input.url ? { type: 'url', url: action.input.url } : { type: 'text' };
             let configs;
-            try { configs = parseSourceText(body); } catch (error) { throw new Error(`导入失败：${error.message}`); }
-            for (const config of configs) {
-              const entry = { config, origin: action.input.url ? { type: 'url', url: action.input.url } : { type: 'text' }, importedAt: now() };
-              const index = next.sources.findIndex((item) => item.config.id === config.id);
-              if (index >= 0 && next.sources[index]?.config?.kind === 'lx') lxManager.remove(next.sources[index].config.id);
-              if (index >= 0) next.sources[index] = entry;
-              else next.sources.push(entry);
+            if (looksLikeLxScript(body)) {
+              configs = [await prepareLxSource(body, action.input.url || '', workers)];
+            } else {
+              try { configs = parseSourceText(body); } catch (error) { throw new Error(`导入失败：${error.message}`); }
             }
+            for (const config of configs) putSource(next, workers, config, origin);
             // 导入即启用：把最后导入的音源设为当前音源。
             const imported = configs[configs.length - 1];
             next.activeSourceId = imported.id;
@@ -405,7 +400,7 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
           }
           case 'source.remove': {
             const entry = entryOf(next, action.id);
-            if (entry.config.kind === 'lx') lxManager.remove(action.id);
+            if (entry.config.kind === 'lx') workers.set(action.id, null);
             next.sources = next.sources.filter((item) => item.config.id !== action.id);
             if (next.activeSourceId === action.id) next.activeSourceId = next.sources[0]?.config.id ?? null;
             if (next.activeSourceId) {
@@ -731,6 +726,8 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
 
     /** 终止所有音源脚本 Worker 并清空流票据（插件卸载/进程退出时调用）。 */
     dispose() {
+      disposed = true;
+      releaseStaging();
       lxManager.dispose();
       playback.clear();
       tickets.clear();

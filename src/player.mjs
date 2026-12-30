@@ -1,6 +1,7 @@
 // 播放器控制器（与界面无关，纯浏览器脚本，由构建脚本内联进 client.js）。
 // 不持有任何 DOM 引用以外的框架状态，面板卸载后音乐继续播放。
 
+const MAX_SAVED_QUEUE = 300;
 const PREFS_KEY = 'audiocinema.player.v1';
 
 /** 解析 LRC 歌词，返回按时间排序的 [{time, text}]；无时间戳时整段作为静态歌词。 */
@@ -74,14 +75,28 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   let toastSeq = 0;
   let prefs = {};
 
-  const emit = () => { for (const fn of [...listeners]) { try { fn(state); } catch { /* 界面异常不应影响播放 */ } } };
+  function subscribe(fn, { progress = true } = {}) {
+    const listener = { fn, progress };
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  function emit(change = 'state') {
+    for (const { fn, progress } of [...listeners]) {
+      if (change === 'progress' && !progress) continue;
+      try { fn(state); } catch { /* 界面异常不影响播放 */ }
+    }
+  }
   const set = (patch) => { Object.assign(state, patch); emit(); };
 
   function persist() {
     if (!storage) return;
     try {
+      // 存储限制只影响本地副本。长队列保留当前歌曲及附近曲目，并换算副本索引。
+      const start = Math.max(0, Math.min(state.queue.length - MAX_SAVED_QUEUE, state.queueIndex - Math.floor(MAX_SAVED_QUEUE / 2)));
       storage.setItem(PREFS_KEY, JSON.stringify({
-        volume: state.volume, muted: state.muted, mode: state.mode, queue: state.queue.slice(0, 300), queueIndex: state.queueIndex,
+        volume: state.volume, muted: state.muted, mode: state.mode,
+        queue: state.queue.slice(start, start + MAX_SAVED_QUEUE), queueIndex: state.queueIndex - start,
       }));
     } catch { /* 存储空间不足时忽略 */ }
   }
@@ -121,13 +136,17 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     return list.some((item) => keyOf(item) === key);
   }
 
-  function applySnapshot(snapshot) {
+  function applySnapshot(snapshot, { reimported = false } = {}) {
+    // 同编号重新导入也可能替换脚本。旧请求和防抖定时器不能跨音源生效。
+    if (reimported || (state.snapshot && state.snapshot.activeSourceId !== snapshot.activeSourceId)) {
+      resetSearchResults();
+      state.provider = '';
+    }
     state.snapshot = snapshot;
     const active = snapshot.sources.find((item) => item.id === snapshot.activeSourceId) ?? null;
     if (!active || !active.providers.some((item) => item.id === state.provider)) {
       state.provider = active?.providers[0]?.id ?? '';
     }
-    state.queue = state.queue.slice(0, 300);
     emit();
   }
 
@@ -137,7 +156,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     if (typeof prefs.muted === 'boolean') state.muted = prefs.muted;
     if (['list', 'single', 'shuffle'].includes(prefs.mode)) state.mode = prefs.mode;
     if (Array.isArray(prefs.queue)) {
-      state.queue = prefs.queue.filter((item) => item && typeof item.id === 'string' && typeof item.title === 'string').slice(0, 300);
+      state.queue = prefs.queue.filter((item) => item && typeof item.id === 'string' && typeof item.title === 'string').slice(0, MAX_SAVED_QUEUE);
       state.queueIndex = Number.isInteger(prefs.queueIndex) && prefs.queueIndex >= 0 && prefs.queueIndex < state.queue.length ? prefs.queueIndex : -1;
     }
     audio.volume = state.volume;
@@ -302,7 +321,6 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     if (!Array.isArray(tracks) || !tracks[index]) return;
     failStreak = 0;
     state.queue = tracks.slice();
-    persist();
     playAt(index);
   }
 
@@ -352,7 +370,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
       try { audio.currentTime = target; } catch { /* 元数据尚未就绪 */ }
       state.position = target;
       updateCurrentLyric();
-      emit();
+      emit('progress');
     }
   }
 
@@ -461,11 +479,20 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     emit();
   }
 
-  function cancelSearch() {
+  function invalidateSearch() {
     clearSearchTimer();
     searchSeq += 1;
     state.searching = false;
+  }
+
+  function cancelSearch() {
+    invalidateSearch();
     emit();
+  }
+
+  function resetSearchResults() {
+    invalidateSearch();
+    Object.assign(state, { result: [], resultPage: 0, resultHasMore: false, resultKeyword: '', searchError: '' });
   }
 
   function setKeyword(keyword, { autoSearch = true } = {}) {
@@ -480,6 +507,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   }
 
   function setProvider(provider) {
+    if (provider !== state.provider) resetSearchResults();
     state.provider = provider;
     emit();
     if (state.keyword.trim() && state.view === 'search') search();
@@ -514,9 +542,8 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
       const next = await rpc.action({ type: 'source.import', input });
       state.importBusy = false;
       state.importOpen = false;
-      state.provider = '';
       if (state.view === 'sources') state.view = 'search';
-      applySnapshot(next);
+      applySnapshot(next, { reimported: true });
       toast('音源已导入并生效');
       return true;
     } catch (error) {
@@ -530,35 +557,15 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
 
   async function activateSource(id) {
     try {
-      const before = state.snapshot?.activeSourceId;
-      const next = await rpc.action({ type: 'source.setActive', id });
-      if (before !== id) { state.provider = ''; state.result = []; state.resultPage = 0; state.resultHasMore = false; state.resultKeyword = ''; state.searchError = ''; }
-      applySnapshot(next);
+      applySnapshot(await rpc.action({ type: 'source.setActive', id }));
       toast('已切换当前音源');
     } catch (error) { toast(errorText(error), 'error'); }
   }
 
   async function removeSource(id) {
     try {
-      const before = state.snapshot?.activeSourceId;
       const next = await rpc.action({ type: 'source.remove', id });
-      const active = next.sources.find((item) => item.id === next.activeSourceId);
-      if (!active) {
-        state.provider = '';
-        state.view = 'search';
-        state.result = [];
-        state.resultPage = 0;
-        state.resultHasMore = false;
-        state.resultKeyword = '';
-        state.searchError = '';
-      } else if (before === id) {
-        state.provider = '';
-        state.result = [];
-        state.resultPage = 0;
-        state.resultHasMore = false;
-        state.resultKeyword = '';
-        state.searchError = '';
-      }
+      if (!next.activeSourceId) state.view = 'search';
       applySnapshot(next);
       toast('音源已移除');
     }
@@ -577,9 +584,9 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     state.position = audio.currentTime || 0;
     if (Number.isFinite(audio.duration) && audio.duration > 0 && Math.abs(audio.duration - state.duration) > 0.2) state.duration = audio.duration;
     updateCurrentLyric();
-    emit();
+    emit('progress');
   };
-  const onMeta = () => { if (Number.isFinite(audio.duration) && audio.duration > 0) { state.duration = audio.duration; emit(); } };
+  const onMeta = () => { if (Number.isFinite(audio.duration) && audio.duration > 0) { state.duration = audio.duration; emit('progress'); } };
   const onPlaying = () => { if (!mediaRequest) return; failStreak = 0; set({ status: 'playing', error: '' }); };
   const onPause = () => { if (state.status === 'playing') set({ status: 'paused' }); };
   const onWaiting = () => { /* 缓冲中：保持现有状态 */ };
@@ -636,7 +643,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   }
 
   return {
-    state, audio, init, bind, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    state, audio, init, bind, subscribe,
     currentTrack, isFavorite, keyOf,
     togglePlay, pause, next, prev, seek, setVolume, toggleMute, cycleMode, setQuality,
     search, cancelSearch, setKeyword, setProvider, setView,

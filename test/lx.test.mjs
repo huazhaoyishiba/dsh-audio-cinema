@@ -448,3 +448,53 @@ test('引擎：旧版官方平台名在加载时迁移为展示别名，自定�
   assert.deepEqual(store.value.sources[0].config.providers.map((p) => p.name), migrated);
   assert.equal(store.value.sources[1].config.providers[0].name, '我的酷我');
 });
+
+test('保存失败时保留旧 LX 实例，只释放单个导入或备份恢复创建的候选实例', async (t) => {
+  const manager = new LxManager({ fetchImpl: createMusicalFetch().fetchImpl });
+  const created = [];
+  const create = manager.create.bind(manager);
+  manager.create = (...args) => {
+    const inst = create(...args);
+    created.push(inst);
+    return inst;
+  };
+  let fail = false;
+  const engine = createCinema({
+    lx: manager, load: () => null,
+    save: async () => { if (fail) throw new Error('模拟保存失败'); },
+  });
+  t.after(() => engine.dispose());
+  const importText = (text) => engine.dispatch({ type: 'source.import', input: { text } });
+  const { activeSourceId: id } = await importText(PLAIN_SCRIPT);
+  const original = manager.instances.get(id);
+  const backup = await engine.exportSources();
+  fail = true;
+  await assert.rejects(importText(PLAIN_SCRIPT), /模拟保存失败/);
+  await assert.rejects(importText(JSON.stringify(backup)), /模拟保存失败/);
+  await assert.rejects(engine.dispatch({ type: 'source.remove', id }), /模拟保存失败/);
+  assert.equal(created.length, 3);
+  assert.ok(created.slice(1).every((inst) => inst.disposed));
+  assert.equal(manager.instances.get(id), original);
+  assert.equal(original.dead, false);
+  assert.equal((await engine.state()).activeSourceId, id);
+  fail = false;
+  await importText(PLAIN_SCRIPT);
+  assert.equal(original.disposed, true);
+  assert.equal(manager.instances.get(id), created[3]);
+});
+
+test('音源保存期间卸载引擎，待提交 Worker 不会重新挂载', async () => {
+  const manager = new LxManager({ fetchImpl: createMusicalFetch().fetchImpl });
+  const saving = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const engine = createCinema({
+    lx: manager, load: () => null,
+    save: () => { saving.resolve(); return resume.promise; },
+  });
+  const pending = engine.dispatch({ type: 'source.import', input: { text: PLAIN_SCRIPT } });
+  await saving.promise;
+  engine.dispose();
+  resume.resolve();
+  await assert.rejects(pending, /引擎已关闭/);
+  assert.equal(manager.instances.size, 0);
+});

@@ -223,11 +223,12 @@ module.exports.apply = async function apply(ctx) {
       const player = sharedPlayer.player;
       const [, refresh] = React.useReducer((n) => n + 1, 0);
       React.useEffect(() => uiPrefs.subscribe(() => refresh()), []);
-      React.useEffect(() => (player ? player.subscribe(() => refresh()) : undefined), [player]);
       const activePanelId = typeof usePanelInfo === 'function' ? usePanelInfo((info) => info.activePanelId) : PANEL_ID;
       const visible = uiPrefs.enabled && activePanelId !== PANEL_ID;
 
       const [expanded, setExpanded] = React.useState(false);
+      React.useEffect(() => visible && player
+        ? player.subscribe(() => refresh(), { progress: expanded }) : undefined, [player, visible, expanded]);
       const [pos, setPos] = React.useState(() => readWidgetPos() || {
         x: (typeof window !== 'undefined' ? window.innerWidth : 1280) - 24 - 48,
         y: (typeof window !== 'undefined' ? window.innerHeight : 820) - 24 - 48,
@@ -491,7 +492,6 @@ module.exports.apply = async function apply(ctx) {
     function FloatingLyrics() {
       const player = sharedPlayer.player;
       const [, refresh] = React.useReducer((n) => n + 1, 0);
-      React.useEffect(() => (player ? player.subscribe(() => refresh()) : undefined), [player]);
       const [pos, setPos] = React.useState(() => readLyricPos() || {
         x: Math.max(12, Math.round(((typeof window !== 'undefined' ? window.innerWidth : 1280) - 480) / 2)),
         y: Math.max(12, (typeof window !== 'undefined' ? window.innerHeight : 820) - 170),
@@ -503,6 +503,7 @@ module.exports.apply = async function apply(ctx) {
       const state = player ? player.state : null;
       const track = player ? player.currentTrack() : null;
       const visible = !!(player && state && state.floatLyrics && track);
+      React.useEffect(() => player?.subscribe(() => refresh(), { progress: visible }), [player, visible]);
 
       // 窗口缩放后把歌词条夹回可视区域。
       React.useEffect(() => {

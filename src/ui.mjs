@@ -62,10 +62,10 @@ function fmtTime(seconds) {
 
 const QUALITY_LABELS = { '128k': '标准 128k', '320k': '高品质 320K', flac: '无损 FLAC', flac24bit: 'Hi-Res 24bit' };
 const MODE_LABELS = { list: ['列表循环', 'loop'], single: ['单曲循环', 'single'], shuffle: ['随机播放', 'shuffle'] };
-/** 订阅播放器控制器：任意 emit 都会触发重渲染。 */
-function usePlayerTick(player) {
+/** 只有播放条和歌词需要逐次跟随进度，列表和设置只订阅普通状态更新。 */
+function usePlayerTick(player, followProgress = false) {
   const [, tick] = React.useReducer((n) => n + 1, 0);
-  React.useEffect(() => player.subscribe(() => tick()), [player]);
+  React.useEffect(() => player.subscribe(() => tick(), { progress: followProgress }), [player, followProgress]);
   return player.state;
 }
 
@@ -430,7 +430,7 @@ function SourceManager({ player, rpc }) {
 }
 
 function PlayBar({ player }) {
-  const state = player.state;
+  const state = usePlayerTick(player, true);
   const track = player.currentTrack();
   const playing = state.status === 'playing';
   const resolving = state.status === 'resolving';
@@ -520,7 +520,7 @@ function PlayBar({ player }) {
 }
 
 function LyricsOverlay({ player }) {
-  const state = player.state;
+  const state = usePlayerTick(player, true);
   const track = player.currentTrack();
   const coverUrl = track?.cover || '';
   const playing = state.status === 'playing';

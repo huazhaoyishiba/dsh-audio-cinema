@@ -421,3 +421,69 @@ test('换源等待期间切换到影视或清空队列，旧请求不得重新�
     assert.equal(player.state.status, 'idle');
   }
 });
+
+test('长队列不受历史和收藏快照影响，重启恢复当前歌曲附近的 300 首', async () => {
+  const { rpc } = makeRpc();
+  const data = new Map();
+  const storage = { getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) };
+  const player = createPlayer({ rpc, audio: fakeAudio(), storage, onToast() {} });
+  await player.init();
+  const tracks = Array.from({ length: 350 }, (_, i) => ({ ...trackA, id: String(i + 1) }));
+  player.playList(tracks, 319);
+  await settle();
+  await player.toggleFavorite(tracks[319]);
+  assert.equal(player.state.queue.length, 350);
+  assert.equal(player.currentTrack().id, '320');
+  const restored = createPlayer({ rpc, audio: fakeAudio(), storage });
+  await restored.init();
+  assert.equal(restored.state.queue.length, 300);
+  assert.equal(restored.currentTrack().id, '320');
+  player.next();
+  assert.equal(player.currentTrack().id, '321');
+});
+
+test('切换、导入或移除当前音源时丢弃尚未返回的旧搜索', async () => {
+  for (const operation of ['activate', 'import', 'remove', 'replace']) {
+    const { rpc, snapshot } = makeRpc();
+    snapshot.sources.push({ ...snapshot.sources[0], id: 'second' });
+    const pending = Promise.withResolvers();
+    rpc.search = () => pending.promise;
+    if (operation === 'replace') rpc.action = async () => structuredClone(snapshot);
+    const player = createPlayer({ rpc, audio: fakeAudio(), onToast() {} });
+    await player.init();
+    player.setKeyword('夜曲', { autoSearch: false });
+    const search = player.search();
+    if (operation === 'activate') await player.activateSource('second');
+    else if (operation === 'remove') await player.removeSource('demo');
+    else await player.importSource({ text: '{}' });
+    assert.equal(player.state.searching, false);
+    pending.resolve({ tracks: [trackA], page: 1, hasMore: true });
+    await search;
+    assert.deepEqual(player.state.result, [], operation);
+    assert.equal(player.state.resultKeyword, '');
+    assert.equal(player.state.resultHasMore, false);
+  }
+});
+
+test('播放进度只通知需要进度的订阅者，普通更新仍通知所有界面', async () => {
+  const { rpc } = makeRpc();
+  const audio = fakeAudio();
+  const player = createPlayer({ audio, rpc });
+  await player.init();
+  const stop = player.bind();
+  let page = 0, bar = 0;
+  const off = player.subscribe(() => page++, { progress: false });
+  const offBar = player.subscribe(() => bar++);
+  audio.duration = 220;
+  audio.emit('loadedmetadata');
+  audio.currentTime = 1;
+  audio.emit('timeupdate');
+  assert.deepEqual([page, bar], [0, 2]);
+  player.setView('favorites');
+  assert.deepEqual([page, bar], [1, 3]);
+  off();
+  offBar();
+  player.setView('history');
+  assert.deepEqual([page, bar], [1, 3]);
+  stop();
+});
