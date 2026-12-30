@@ -2,6 +2,12 @@
 
 本项目遵循语义化版本（SemVer），每个版本记录一次更新。版本号唯一来源是 `package.json`，`VERSION` 与 `CHANGELOG.md` 由 `npm run version:patch` 自动同步。
 
+## [0.5.6] - 2026-12-30
+
+### 更新
+
+- README 补充音乐与影视界面截图
+
 ## [0.5.5] - 2026-12-30
 
 ### 更新
