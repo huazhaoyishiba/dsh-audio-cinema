@@ -2,7 +2,7 @@
 const h = React.createElement;
 const useReactRef = React.useRef;
 
-/** 自定义下拉选择（组件库风格 popover）：键盘可选、点击外部关闭、fixed 定位不被滚动容器裁切。 */
+/** 自定义下拉选择：键盘可选、点击外部关闭，设置面板内按可用高度选择展开方向。 */
 export function Select({
   value, options, onChange, className = '', ariaLabel = '', title = '', disabled = false, align = 'right',
 }) {
@@ -12,6 +12,7 @@ export function Select({
   const wrapRef = React.useRef(null);
   const buttonRef = React.useRef(null);
   const listRef = React.useRef(null);
+  const menuStyle = React.useRef(null);
   const currentIndex = items.findIndex((item) => item.value === value);
   const displayIndex = currentIndex >= 0 ? currentIndex : (items.length ? 0 : -1);
   const currentItem = displayIndex >= 0 ? items[displayIndex] : null;
@@ -24,6 +25,18 @@ export function Select({
   };
   const openList = () => {
     if (disabledAll) return;
+    const sheet = wrapRef.current?.closest('[data-settings-panel]');
+    if (sheet) {
+      const bounds = sheet.getBoundingClientRect();
+      const rect = wrapRef.current.getBoundingClientRect();
+      const below = bounds.bottom - rect.bottom - 12;
+      const above = rect.top - bounds.top - 12;
+      const up = below < Math.min(262, items.length * 32 + 12) && above > below;
+      menuStyle.current = {
+        maxHeight: Math.min(262, up ? above : below),
+        ...(up ? { top: 'auto', bottom: 'calc(100% + 6px)' } : {}),
+      };
+    }
     setOpen(true);
     setActive(displayIndex);
   };
@@ -111,7 +124,7 @@ export function Select({
     viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round',
   }, h('path', { d: 'M6 9l6 6 6-6' })))),
   open ? h('div', {
-    ref: listRef, className: `ac-select-menu is-${align === 'left' ? 'left' : 'right'}`, role: 'listbox', tabIndex: -1,
+    ref: listRef, style: menuStyle.current, className: `ac-select-menu is-${align === 'left' ? 'left' : 'right'}`, role: 'listbox', tabIndex: -1,
     'aria-label': ariaLabel || undefined, onMouseDown: (event) => event.preventDefault(),
   }, items.map((item, index) => h('button', {
     key: `${item.value}:${index}`, type: 'button', role: 'option', 'data-select-index': index,
@@ -123,11 +136,80 @@ export function Select({
   h('span', { className: 'ac-select-check', 'aria-hidden': 'true' }, index === displayIndex ? '✓' : '')))) : null);
 }
 
+/** 随插件分发的开源致谢。法律声明全文见仓库根目录 NOTICE、LICENSE 与 vendor/hls.js.LICENSE。 */
+export const OPEN_SOURCE_CREDITS = [
+  {
+    id: 'lx-music-desktop',
+    name: '落雪音乐',
+    package: 'lx-music-desktop',
+    role: '音乐',
+    license: 'Apache-2.0',
+    description: '音乐曲库搜索、封面歌词、播放匹配与自定义源协议的移植和参考（已修改）。',
+    url: 'https://github.com/lyswhut/lx-music-desktop',
+    licenseUrl: 'https://www.apache.org/licenses/LICENSE-2.0',
+  },
+  {
+    id: 'zyfun',
+    name: 'zyfun',
+    package: 'Hiram-Wong/zyfun',
+    role: '影视',
+    license: 'AGPL-3.0',
+    description: '影视站点配置格式与 T0 / T1 接口行为的兼容参考；独立实现，不包含其源码。',
+    url: 'https://github.com/Hiram-Wong/zyfun',
+    licenseUrl: 'https://www.gnu.org/licenses/agpl-3.0.html',
+  },
+  {
+    id: 'hls.js',
+    name: 'hls.js',
+    package: 'video-dev/hls.js',
+    role: '视频播放',
+    license: 'Apache-2.0',
+    description: 'HLS 视频播放引擎；原样内联进构建产物，版权与许可声明见随包 hls.js.LICENSE。',
+    url: 'https://github.com/video-dev/hls.js',
+    licenseUrl: 'https://www.apache.org/licenses/LICENSE-2.0',
+  },
+  {
+    id: 'netease-cloud-music-api',
+    name: 'NeteaseCloudMusicApi',
+    package: 'Binaryify/NeteaseCloudMusicApi',
+    role: '音乐',
+    license: 'MIT',
+    description: '网易云 eapi 加密参数的生成方式参考。',
+    url: 'https://github.com/Binaryify/NeteaseCloudMusicApi',
+    licenseUrl: 'https://opensource.org/license/mit',
+  },
+];
+
+/** 设置面板里的开源致谢页：每项列出名称、许可、用途，以及项目主页与许可证链接。 */
+export function OpenSourceCredits({ Icon } = {}) {
+  return h('div', { className: 'ac-credits', 'data-credits-list': '' },
+    h('p', { className: 'ac-credits-intro' }, '音影院使用了以下开源项目，或参照了其公开实现。感谢作者与贡献者。'),
+    h('div', { className: 'ac-credit-cards' }, OPEN_SOURCE_CREDITS.map((item) => h('article', {
+      key: item.id, className: 'ac-credit-card', 'data-credit-project': item.id,
+    },
+    h('div', { className: 'ac-credit-head' },
+      h('div', { className: 'ac-credit-identity' },
+        h('h3', { className: 'ac-credit-name' }, item.name),
+        h('span', { className: 'ac-credit-package' }, item.package),
+        h('span', { className: 'ac-credit-role' }, item.role)),
+      h('span', { className: 'ac-credit-license' }, item.license)),
+    h('p', { className: 'ac-credit-desc' }, item.description),
+    h('div', { className: 'ac-credit-links' },
+      h('a', {
+        className: 'ac-credit-link', href: item.url, target: '_blank', rel: 'noopener noreferrer',
+        'aria-label': `${item.name} 项目主页（新窗口打开）`,
+      }, h('span', null, '项目主页'), Icon ? h(Icon, { name: 'external', size: 13 }) : null),
+      h('a', {
+        className: 'ac-credit-link', href: item.licenseUrl, target: '_blank', rel: 'noopener noreferrer',
+        'aria-label': `${item.name} 的 ${item.license} 许可证全文（新窗口打开）`,
+      }, h('span', null, '许可证全文'), Icon ? h(Icon, { name: 'external', size: 13 }) : null))))),
+    h('p', { className: 'ac-credits-note' }, '第三方项目的版权归其各自作者与贡献者所有。本插件的许可见随包 LICENSE 与 NOTICE；zyfun 仅作兼容参考，不代表存在官方关联。'));
+}
+
 export function Toolbar({
   Icon, film = false, view, onView, onSwitch, onOpenSettings, settingsOpen, sourceName,
   query, onQuery, onSearch, searching, inputRef, scopes, scope, onScope,
 }) {
-  const sourceLabel = film ? '站点' : '音源';
   const media = film ? '影视' : '音乐';
   const scopeLabel = film ? '搜索范围' : '搜索平台';
   const composingRef = useReactRef(false);
@@ -136,7 +218,7 @@ export function Toolbar({
     event.preventDefault();
     if (searching) return;
     if (sourceName) onSearch();
-    else onView('sources');
+    else if (typeof onOpenSettings === 'function') onOpenSettings(film ? 'sites' : 'sources');
   };
   return h('header', { className: 'ac-toolbar' },
     h('div', { className: 'ac-modes', role: 'group', 'aria-label': '媒体类型' },
@@ -166,16 +248,15 @@ export function Toolbar({
       }) : null,
       h('button', { className: 'ac-btn ac-btn-primary ac-search-submit', type: 'submit', disabled: searching || !sourceName }, '搜索')),
     h('nav', { className: 'ac-actions', 'aria-label': media + '导航' },
-      [['favorites', '收藏', 'heart'], ['history', '历史', 'history'], ['sources', sourceLabel, film ? 'server' : 'database']].map(([key, label, icon]) =>
+      [['favorites', '收藏', 'heart'], ['history', '历史', 'history']].map(([key, label, icon]) =>
         h('button', {
           key, type: 'button', 'data-nav': key, 'aria-current': view === key ? 'page' : undefined,
-          title: key === 'sources' && sourceName ? '当前' + label + '：' + sourceName : label,
-          'aria-label': label, onClick: () => navigate(key),
+          title: label, 'aria-label': label, onClick: () => navigate(key),
         }, h(Icon, { name: icon, size: 18 }), h('span', { className: 'ac-action-text' }, label))),
       h('button', {
         className: 'ac-settings-trigger', type: 'button', title: '设置', 'aria-label': '打开设置',
         'aria-haspopup': 'dialog', 'aria-expanded': settingsOpen, 'aria-controls': 'ac-settings-panel',
-        'data-settings-trigger': film ? 'film' : 'music', onClick: onOpenSettings,
+        'data-settings-trigger': film ? 'film' : 'music', onClick: () => { if (typeof onOpenSettings === 'function') onOpenSettings('settings'); },
       }, h(Icon, { name: 'settings', size: 20 }))));
 }
 
@@ -183,10 +264,42 @@ export function sourceFileError(file, film) {
   if (!(film ? /\.json$/i : /\.(js|json)$/i).test(file.name)) {
     return film ? '请选择 JSON 文件' : '请选择 JS 或 JSON 文件';
   }
-  if (file.size > (film ? 1024 : 512) * 1024) {
-    return film ? '配置文件不能超过 1 MB' : '音源文件不能超过 512 KB';
+  if (film) {
+    if (file.size > 1024 * 1024) return '配置文件不能超过 1 MB';
+    return '';
   }
+  const isBackup = /\.json$/i.test(file.name);
+  if (isBackup && file.size > 4 * 1024 * 1024) return '音源备份不能超过 4 MB';
+  if (!isBackup && file.size > 512 * 1024) return '音源脚本不能超过 512 KB';
   return '';
+}
+
+/** 为导出的 JSON 生成带本地时间的稳定文件名。 */
+export function exportFilename(kind, date = new Date()) {
+  const pad = (value) => String(value).padStart(2, '0');
+  const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+  const label = kind === 'sites' ? 'film-sites' : 'music-sources';
+  return `audiocinema-${label}-${stamp}.json`;
+}
+
+/** 在浏览器中把导出内容保存为 JSON 文件。 */
+export function downloadJsonFile(payload, filename) {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof Blob === 'undefined') {
+    throw new Error('当前环境不支持文件下载');
+  }
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  try { link.click(); }
+  finally {
+    link.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* 已释放 */ } }, 0);
+  }
 }
 
 export function SourceImport({ Icon, film = false, busy, error, onSubmit }) {
@@ -265,4 +378,63 @@ export function SourceImport({ Icon, film = false, busy, error, onSubmit }) {
     h('form', { onSubmit: submit }, field),
     message ? h('div', { className: 'ac-import-error', role: 'alert' }, message) : null,
     h('small', null, film ? '支持 T0 XML 和 T1 JSON 接口' : '仅导入可信来源的脚本，配置保存在本机。'));
+}
+
+/** 切换媒体类型前的确认弹框：默认聚焦「取消」，Esc / 点击遮罩取消，Tab 在两个按钮间循环。 */
+export function ConfirmDialog({
+  open, title, message, confirmText = '切换', cancelText = '取消', onConfirm, onCancel,
+}) {
+  const dialogRef = useReactRef(null);
+  const cancelRef = useReactRef(null);
+  const confirmRef = useReactRef(null);
+  const cancelHandlerRef = useReactRef(onCancel);
+  cancelHandlerRef.current = onCancel;
+
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const earlier = typeof document !== 'undefined' ? document.activeElement : null;
+    let frame = null;
+    const focusCancel = () => { try { cancelRef.current?.focus(); } catch { /* 忽略 */ } };
+    if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(focusCancel);
+    else focusCancel();
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelHandlerRef.current?.();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const first = cancelRef.current;
+      const last = confirmRef.current;
+      if (!first || !last) return;
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      if (event.shiftKey && (active === first || active === dialogRef.current)) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      if (frame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+      document.removeEventListener('keydown', onKey, true);
+      try { if (earlier && earlier.isConnected && typeof earlier.focus === 'function') earlier.focus(); } catch { /* 忽略 */ }
+    };
+  }, [open]);
+
+  if (!open) return null;
+  return h('div', { className: 'ac-confirm-layer', 'data-switch-confirm': '' },
+    h('div', { className: 'ac-confirm-backdrop', 'aria-hidden': 'true', onClick: () => onCancel?.() }),
+    h('section', {
+      ref: dialogRef, className: 'ac-confirm-dialog', role: 'alertdialog', 'aria-modal': 'true',
+      'aria-labelledby': 'ac-confirm-title', 'aria-describedby': 'ac-confirm-desc', tabIndex: -1,
+    },
+    h('div', { className: 'ac-confirm-head' },
+      h('span', { className: 'ac-confirm-mark', 'aria-hidden': 'true' },
+        h('svg', { viewBox: '0 0 24 24', width: 20, height: 20, fill: 'currentColor' },
+          h('path', { d: 'M8 5.2v13.6a.8.8 0 0 0 1.22.68l10.6-6.8a.8.8 0 0 0 0-1.36L9.22 4.52A.8.8 0 0 0 8 5.2z' }))),
+      h('div', { className: 'ac-confirm-copy' },
+        h('h2', { id: 'ac-confirm-title', className: 'ac-confirm-title' }, title),
+        h('p', { id: 'ac-confirm-desc', className: 'ac-confirm-message' }, message))),
+    h('div', { className: 'ac-confirm-actions' },
+      h('button', { ref: cancelRef, type: 'button', className: 'ac-confirm-btn', onClick: () => onCancel?.() }, cancelText),
+      h('button', { ref: confirmRef, type: 'button', className: 'ac-confirm-btn is-primary', onClick: () => onConfirm?.() }, confirmText))));
 }

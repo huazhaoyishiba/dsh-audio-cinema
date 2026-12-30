@@ -209,6 +209,23 @@ test('播放器：播放队列、音频事件、歌词同步、切歌与收藏',
   stop();
 });
 
+test('播放器：从歌词页操作队列时切歌保留歌词页，移除最后一首后退出歌词页', async () => {
+  const { rpc } = makeRpc();
+  const player = createPlayer({ rpc, audio: fakeAudio() });
+  await player.init();
+  player.playList([trackA, trackB]);
+  await settle();
+  player.toggleLyrics(true);
+  player.toggleQueue(true);
+  player.removeFromQueue(0);
+  await settle();
+  assert.equal(player.currentTrack().id, trackB.id);
+  assert.equal(player.state.lyricsOpen, true);
+  player.removeFromQueue(0);
+  assert.equal(player.state.lyricsOpen, false);
+  assert.equal(player.state.queueOpen, true);
+});
+
 test('播放器：歌词响应补出的封面回填当前歌曲、历史、收藏并持久化', async () => {
   const { rpc, snapshot } = makeRpc();
   rpc.lyric = async () => ({ lyric: '[00:01.00]Hello', cover: 'https://img.test/t1.jpg' });
@@ -233,15 +250,19 @@ test('播放器：歌词响应补出的封面回填当前歌曲、历史、收�
   stop();
 });
 
-test('播放器：音源导入、切换、移除与队列管理', async () => {
+test('播放器：音源导入弹层、切换、移除与队列管理', async () => {
   const { rpc, snapshot } = makeRpc();
   const audio = fakeAudio();
   const player = createPlayer({ rpc, audio });
   await player.init();
 
+  player.openImport(true);
+  assert.equal(player.state.importOpen, true);
+  assert.equal(player.state.view, 'search');
   const ok = await player.importSource({ text: '{}' });
   assert.equal(ok, true);
-  assert.equal(player.state.view, 'sources');
+  assert.equal(player.state.importOpen, false);
+  assert.equal(player.state.view, 'search');
   assert.equal(player.state.snapshot.activeSourceId, 'imported');
   assert.equal(player.state.provider, 'demo');
   assert.equal(player.state.toasts.length, 1);
@@ -266,13 +287,13 @@ test('播放器：音源导入、切换、移除与队列管理', async () => {
   assert.equal(player.state.snapshot.settings.quality, '320k');
 });
 
-test('播放器：没有任何音源时进入音源页，搜索给出明确提示', async () => {
+test('播放器：没有任何音源时保持搜索页等待内嵌引导，搜索给出明确提示', async () => {
   const { rpc, snapshot, calls } = makeRpc();
   snapshot.sources = [];
   snapshot.activeSourceId = null;
   const player = createPlayer({ rpc, audio: fakeAudio() });
   await player.init();
-  assert.equal(player.state.view, 'sources');
+  assert.equal(player.state.view, 'search');
   assert.equal(player.state.provider, '');
   player.setKeyword('周杰伦');
   await player.search();

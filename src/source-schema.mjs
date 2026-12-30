@@ -3,6 +3,8 @@ import { QUALITYS } from './protocol.mjs';
 
 export const SOURCE_FORMAT = 'audiocinema-source';
 export const SOURCE_VERSION = 1;
+export const MUSIC_BACKUP_FORMAT = 'audiocinema-music-backup';
+export const MUSIC_BACKUP_VERSION = 1;
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,47}$/;
 const FORBIDDEN_HEADERS = new Set(['host', 'content-length', 'connection', 'transfer-encoding', 'upgrade', 'expect', 'keep-alive', 'te', 'trailer', 'cookie']);
 const METHODS = ['GET', 'POST'];
@@ -153,4 +155,67 @@ export function parseSourceText(text) {
   if (!Array.isArray(candidates) || candidates.length === 0) fail('配置内容为空');
   if (candidates.length > 20) fail('一次最多导入 20 个音源');
   return candidates.map((item) => validateSourceConfig(item));
+}
+
+function cleanOrigin(value) {
+  if (isObject(value) && value.type === 'url' && typeof value.url === 'string') {
+    const raw = value.url.trim();
+    if (raw && raw.length <= 4096) {
+      try {
+        const parsed = new URL(raw);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return { type: 'url', url: parsed.toString() };
+      } catch { /* 仅用于展示的来源地址，无效时按纯文本来源处理 */ }
+    }
+  }
+  return { type: 'text' };
+}
+
+function cleanOriginUrl(value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 4096) return '';
+  try {
+    const parsed = new URL(value.trim());
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.toString();
+  } catch { /* 忽略无效的脚本来源地址 */ }
+  return '';
+}
+
+/**
+ * 校验音源备份（audiocinema-music-backup v1）。
+ * 同时保存完整 JSON 配置和 LX 原始脚本，确保导出文件可以再次导入。
+ */
+export function validateMusicBackup(input) {
+  if (!isObject(input)) fail('音源备份必须是 JSON 对象');
+  if (input.format !== MUSIC_BACKUP_FORMAT) fail(`备份 format 必须为 "${MUSIC_BACKUP_FORMAT}"`);
+  if (input.version !== MUSIC_BACKUP_VERSION) fail(`仅支持备份版本 ${MUSIC_BACKUP_VERSION}`);
+  if (!Array.isArray(input.sources) || input.sources.length === 0) fail('备份中没有可导入的音源');
+  if (input.sources.length > 100) fail('一次最多导入 100 个音源');
+  const ids = new Set();
+  const sources = input.sources.map((entry, index) => {
+    if (!isObject(entry)) fail(`sources[${index}] 必须是对象`);
+    const origin = cleanOrigin(entry.origin);
+    if (entry.kind === 'lx') {
+      if (typeof entry.id !== 'string' || !ID_PATTERN.test(entry.id)) fail(`sources[${index}].id 无效`);
+      if (entry.id.startsWith('builtin')) fail(`sources[${index}].id 不能以 builtin 开头`);
+      if (typeof entry.script !== 'string' || !entry.script.trim()) fail(`sources[${index}].script 不能为空`);
+      if (entry.script.length > 512 * 1024) fail(`sources[${index}].script 过长（上限 512 KB）`);
+      if (ids.has(entry.id)) fail(`备份中音源 id 重复：${entry.id}`);
+      ids.add(entry.id);
+      return { kind: 'lx', id: entry.id, script: entry.script, originUrl: cleanOriginUrl(entry.originUrl), origin };
+    }
+    if (entry.kind === 'config') {
+      const config = validateSourceConfig(entry.config);
+      if (ids.has(config.id)) fail(`备份中音源 id 重复：${config.id}`);
+      ids.add(config.id);
+      return { kind: 'config', config, origin };
+    }
+    fail(`sources[${index}].kind 无效`);
+  });
+  const activeSourceId = typeof input.activeSourceId === 'string' && ids.has(input.activeSourceId) ? input.activeSourceId : null;
+  return {
+    format: MUSIC_BACKUP_FORMAT,
+    version: MUSIC_BACKUP_VERSION,
+    exportedAt: typeof input.exportedAt === 'string' ? input.exportedAt.slice(0, 100) : '',
+    activeSourceId,
+    sources,
+  };
 }

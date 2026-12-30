@@ -214,3 +214,95 @@ test('引擎：失效票据与上游失败返回可读错误', async () => {
   assert.equal(lyrics.lyric, null);
   assert.ok(lyrics.error);
 });
+
+test('热门推荐：官方榜单不可达时改走镜像并生成 wy 曲目', async () => {
+  const calls = [];
+  const state = {
+    schemaVersion: 1,
+    sources: [{
+      config: { id: 'lx-test', name: '测试 LX', kind: 'lx', providers: [{ id: 'wy', name: '网易云音乐' }], qualitys: ['128k'] },
+      origin: { type: 'script' },
+    }],
+    activeSourceId: 'lx-test',
+    settings: { quality: '128k' },
+    favorites: [],
+    history: [],
+  };
+  const fetchImpl = async (url) => {
+    const href = String(url);
+    calls.push(href);
+    if (href.startsWith('https://music.163.com/')) {
+      const error = new TypeError('fetch failed');
+      error.cause = { code: 'ECONNRESET' };
+      throw error;
+    }
+    if (href.startsWith('https://api.injahow.cn/meting/')) {
+      return json([
+        { name: '两 难', artist: '加木', url: 'https://api.injahow.cn/meting/?server=netease&type=url&id=2163210456', pic: 'https://api.injahow.cn/meting/?server=netease&type=pic&id=109951169686160429', lrc: '' },
+        { name: '缺少 id', artist: '无名', url: 'https://api.injahow.cn/meting/?server=netease&type=url', pic: '', lrc: '' },
+      ]);
+    }
+    throw new Error('unexpected fetch: ' + href);
+  };
+  const engine = createCinema({ load: () => state, save: async () => {}, fetchImpl, timeoutMs: 3000, now: () => 1000 });
+  const rec = await engine.recommend();
+  assert.equal(rec.provider, 'wy');
+  assert.equal(rec.tracks.length, 1);
+  assert.equal(rec.tracks[0].title, '两 难');
+  assert.equal(rec.tracks[0].artist, '加木');
+  assert.equal(rec.tracks[0].provider, 'wy');
+  assert.equal(rec.tracks[0].id, 'wy:2163210456');
+  assert.match(String(rec.tracks[0].cover), /^https:\/\/wsrv\.nl\/\?url=https%3A%2F%2Fapi\.injahow\.cn%2Fmeting%2F/);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].startsWith('https://music.163.com/'));
+  assert.ok(calls[1].startsWith('https://api.injahow.cn/meting/'));
+});
+
+test('引擎：音源备份保留完整配置与来源，并能在新实例中恢复', async () => {
+  const sourceEngine = createCinema({ load: () => null, save: async () => {}, fetchImpl: makeFetch(), now: () => 1000 });
+  await assert.rejects(() => sourceEngine.exportSources(), /还没有可导出的音源/);
+  await sourceEngine.dispatch({ type: 'source.import', input: { url: 'https://config.demo.test/source.json' } });
+  const backup = await sourceEngine.exportSources();
+  assert.equal(backup.format, 'audiocinema-music-backup');
+  assert.equal(backup.version, 1);
+  assert.equal(backup.exportedAt, new Date(1000).toISOString());
+  assert.equal(backup.activeSourceId, 'demo');
+  assert.equal(backup.sources.length, 1);
+  assert.equal(backup.sources[0].kind, 'config');
+  assert.deepEqual(backup.sources[0].config.url.mediaHeaders, { Referer: 'https://demo.test/' });
+  assert.deepEqual(backup.sources[0].config.search.map, demoSource.search.map);
+  assert.deepEqual(backup.sources[0].origin, { type: 'url', url: 'https://config.demo.test/source.json' });
+
+  const targetStore = memoryStore();
+  const targetEngine = createCinema({ load: targetStore.load, save: targetStore.save, fetchImpl: makeFetch(), now: () => 2000 });
+  const restored = await targetEngine.dispatch({ type: 'source.import', input: { text: JSON.stringify(backup) } });
+  assert.equal(restored.activeSourceId, 'demo');
+  assert.equal(restored.sources.length, 1);
+  assert.equal(restored.sources[0].id, 'demo');
+  assert.deepEqual(restored.sources[0].providers, [{ id: 'demo', name: '演示平台' }]);
+  assert.deepEqual(restored.sources[0].qualitys, ['128k', '320k']);
+  assert.equal(restored.sources[0].origin.type, 'url');
+  const reexported = await targetEngine.exportSources();
+  assert.deepEqual(reexported.sources[0].config, backup.sources[0].config);
+
+  // 再导入是更新而不是重复追加
+  const again = await targetEngine.dispatch({ type: 'source.import', input: { text: JSON.stringify(backup) } });
+  assert.equal(again.sources.length, 1);
+  // 备份中的当前音源不存在时，回退到最后一个导入项
+  const fallbackStore = memoryStore();
+  const fallbackEngine = createCinema({ load: fallbackStore.load, save: fallbackStore.save, fetchImpl: makeFetch(), now: () => 3000 });
+  const fallback = await fallbackEngine.dispatch({ type: 'source.import', input: { text: JSON.stringify({ ...backup, activeSourceId: 'missing' }) } });
+  assert.equal(fallback.activeSourceId, 'demo');
+});
+
+test('引擎：拒绝损坏或空音源备份，不污染已有数据', async () => {
+  const store = memoryStore();
+  const engine = createCinema({ load: store.load, save: store.save, fetchImpl: makeFetch(), now: () => 1000 });
+  await engine.dispatch({ type: 'source.import', input: { text: JSON.stringify(demoSource) } });
+  await assert.rejects(() => engine.dispatch({ type: 'source.import', input: { text: JSON.stringify({ format: 'audiocinema-music-backup', version: 1, sources: [] }) } }), /没有可导入的音源/);
+  await assert.rejects(() => engine.dispatch({ type: 'source.import', input: { text: JSON.stringify({ format: 'audiocinema-music-backup', version: 1, sources: [{ kind: 'config', config: demoSource }, { kind: 'config', config: demoSource }] }) } }), /音源 id 重复/);
+  await assert.rejects(() => engine.dispatch({ type: 'source.import', input: { text: JSON.stringify({ format: 'audiocinema-music-backup', version: 1, sources: [{ kind: 'config', config: { ...demoSource, format: 'wrong' } }] }) } }), /导入失败/);
+  const state = await engine.state();
+  assert.equal(state.sources.length, 1);
+  assert.equal(state.sources[0].id, 'demo');
+});

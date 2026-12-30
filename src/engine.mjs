@@ -1,7 +1,7 @@
 // 音影院服务端引擎：音源注册表、配置导入、搜索/播放地址/歌词解析与流票据。
 import { randomBytes } from 'node:crypto';
-import { STREAM_PREFIX, QUALITYS, PLAY_MODES, MAX_CONFIG_BYTES, parseAction, parseSearchInput, parseResolveInput, parseSearchResult } from './protocol.mjs';
-import { parseSourceText } from './source-schema.mjs';
+import { STREAM_PREFIX, QUALITYS, PLAY_MODES, MAX_CONFIG_BYTES, MAX_BACKUP_BYTES, parseAction, parseSearchInput, parseResolveInput, parseSearchResult } from './protocol.mjs';
+import { parseSourceText, validateMusicBackup, MUSIC_BACKUP_FORMAT, MUSIC_BACKUP_VERSION } from './source-schema.mjs';
 import { renderTemplate, renderDeep, resolveValue, bitrateFor, sanitizeRaw, parseDuration, getPath } from './template.mjs';
 import { UpstreamError, upstreamText, upstreamJson } from './upstream.mjs';
 import { LxManager, looksLikeLxScript, parseLxMeta, lxSourceId, buildLxConfig } from './music/lx-runtime.mjs';
@@ -10,6 +10,25 @@ import { fetchLxCover, fetchLxLyric } from './music/lx-media.mjs';
 import { createLxPlayback, pickQuality } from './music/lx-playback.mjs';
 
 export { pickQuality };
+// 热门推荐兜底源：部分网络直连 music.163.com 会被重置，此时改走公开的 Meting 镜像取同一张网易云热歌榜。
+const NETEASE_CHART_MIRROR = 'https://api.injahow.cn/meting/?server=netease&type=playlist&id=3778678';
+
+/** 从 Meting 返回的播放/歌词地址里还原网易云歌曲 id。 */
+function mirrorSongId(song) {
+  for (const field of ['url', 'lrc']) {
+    const value = typeof song?.[field] === 'string' ? song[field] : '';
+    const match = value.match(/[?&]id=(\d+)/);
+    if (match) return Number(match[1]);
+  }
+  return 0;
+}
+
+/** 镜像兜底时封面仍指向网易云 CDN（部分网络同样不可达），改由公共图片代理取回。 */
+function mirrorCover(url, size = 88) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
+  return `https://wsrv.nl/?url=${encodeURIComponent(url)}&w=${size}&h=${size}&fit=cover&output=jpg`;
+}
+
 const MAX_TICKETS = 512;
 const MAX_FAVORITES = 500;
 const MAX_HISTORY = 200;
@@ -207,6 +226,92 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
     return { tracks, page: input.page, hasMore, keyword: input.keyword, sourceId: config.id, provider };
   }
 
+  function exportOrigin(entry) {
+    const origin = entry?.origin;
+    if (origin?.type === 'url' && typeof origin.url === 'string' && origin.url.length <= 4096) {
+      try {
+        const parsed = new URL(origin.url);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return { type: 'url', url: origin.url };
+      } catch { /* 无效来源地址不写入备份 */ }
+    }
+    return { type: 'text' };
+  }
+
+  /** 导出完整音源备份：JSON 配置保留请求模板，LX 音源保留原始脚本，可再次通过「导入音源」恢复。 */
+  async function exportSources() {
+    await ensure();
+    if (!state.sources.length) throw new Error('还没有可导出的音源');
+    if (state.sources.length > 100) throw new Error('音源数量超过 100 个，无法导出');
+    return {
+      format: MUSIC_BACKUP_FORMAT,
+      version: MUSIC_BACKUP_VERSION,
+      exportedAt: new Date(now()).toISOString(),
+      activeSourceId: state.activeSourceId ?? null,
+      sources: state.sources.map((entry) => {
+        const config = entry.config;
+        const origin = exportOrigin(entry);
+        if (config.kind === 'lx') {
+          return {
+            kind: 'lx', id: config.id, script: String(config.script ?? ''),
+            originUrl: typeof config.originUrl === 'string' ? config.originUrl : '', origin,
+          };
+        }
+        return { kind: 'config', config: structuredClone(config), origin };
+      }),
+    };
+  }
+
+  function parseMusicBackupText(body) {
+    const trimmed = typeof body === 'string' ? body.replace(/^\uFEFF/, '').trim() : '';
+    if (!trimmed.startsWith('{')) return null;
+    let data;
+    try { data = JSON.parse(trimmed); } catch { return null; }
+    if (!data || typeof data !== 'object' || Array.isArray(data) || data.format !== MUSIC_BACKUP_FORMAT) return null;
+    try { return validateMusicBackup(data); }
+    catch (error) { throw new Error(`导入失败：${error instanceof Error ? error.message : String(error)}`); }
+  }
+
+  async function applyMusicBackup(next, backup) {
+    const prepared = [];
+    const created = [];
+    try {
+      for (const source of backup.sources) {
+        if (source.kind === 'config') {
+          prepared.push({ entry: { config: source.config, origin: source.origin, importedAt: now() } });
+          continue;
+        }
+        const meta = parseLxMeta(source.script);
+        const inst = lxManager.create(source.script, { ...meta, rawScript: source.script });
+        created.push(inst);
+        const caps = await inst.ready;
+        const config = buildLxConfig(source.script, meta, source.id, source.originUrl);
+        config.providers = caps.providers;
+        config.providerQualitys = caps.providerQualitys;
+        config.qualitys = caps.qualitys;
+        prepared.push({ entry: { config, origin: source.origin, importedAt: now() }, lxInst: inst });
+      }
+    } catch (error) {
+      for (const inst of created) {
+        try { lxManager.disposeInstance(inst); } catch { /* 忽略清理异常 */ }
+      }
+      throw new Error(`导入失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+    for (const item of prepared) {
+      const config = item.entry.config;
+      const index = next.sources.findIndex((existing) => existing?.config?.id === config.id);
+      if (config.kind === 'lx') lxManager.install(config.id, item.lxInst);
+      else if (index >= 0 && next.sources[index]?.config?.kind === 'lx') lxManager.remove(config.id);
+      if (index >= 0) next.sources[index] = item.entry;
+      else next.sources.push(item.entry);
+    }
+    const wanted = backup.activeSourceId && next.sources.some((entry) => entry.config.id === backup.activeSourceId)
+      ? backup.activeSourceId
+      : prepared[prepared.length - 1].entry.config.id;
+    next.activeSourceId = wanted;
+    const active = next.sources.find((entry) => entry.config.id === wanted);
+    next.settings.quality = pickQuality(next.settings.quality, active?.config.qualitys ?? []);
+  }
+
   return {
     ensure,
 
@@ -215,21 +320,36 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
       return snapshot();
     },
 
+    async exportSources() {
+      return exportSources();
+    },
+
     async dispatch(rawAction) {
       const action = parseAction(rawAction);
+      const backup = action.type === 'source.import' && !action.input.url ? parseMusicBackupText(action.input.text) : null;
       return mutate(action, async (next) => {
+        if (backup) {
+          await applyMusicBackup(next, backup);
+          return;
+        }
         switch (action.type) {
           case 'source.import': {
             let body;
             if (action.input.url) {
               const text = await upstreamText(fetchImpl, action.input.url, {
                 timeoutMs: Math.max(timeoutMs, 10000),
-                maxBytes: MAX_CONFIG_BYTES + 1,
+                maxBytes: MAX_BACKUP_BYTES + 1,
                 headers: { Accept: 'application/json, text/plain, */*' },
               });
-              if (Buffer.byteLength(text, 'utf8') > MAX_CONFIG_BYTES) throw new UpstreamError('音源配置过大（上限 512 KB）');
+              if (Buffer.byteLength(text, 'utf8') > MAX_BACKUP_BYTES) throw new UpstreamError('导入内容过大（上限 4 MB）');
               body = text;
             } else body = action.input.text;
+            const fetchedBackup = parseMusicBackupText(body);
+            if (fetchedBackup) {
+              await applyMusicBackup(next, fetchedBackup);
+              return;
+            }
+            if (Buffer.byteLength(body, 'utf8') > MAX_CONFIG_BYTES) throw new Error('音源配置过大（上限 512 KB）');
             if (looksLikeLxScript(body)) {
               // 落雪音乐自定义源：在隔离 Worker 中执行脚本，用 inited 声明决定平台与音质。
               const meta = parseLxMeta(body);
@@ -343,50 +463,86 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
       if (!config) return empty;
       const providers = (config.providers || []).map((p) => p.id);
       if (config.kind !== 'lx' || !providers.includes('wy')) return empty;
-      let payload;
+      const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+      let payload = null;
+      let failure = null;
+      const tryLoad = (url, timeout, headers) => upstreamJson(fetchImpl, url, { timeoutMs: timeout, maxBytes: 2 * 1024 * 1024, headers });
       try {
-        payload = await upstreamJson(fetchImpl, 'https://music.163.com/api/v6/playlist/detail?id=3778678&n=20', {
-          timeoutMs: Math.max(timeoutMs, 10000),
-          maxBytes: 2 * 1024 * 1024,
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
-            Referer: 'https://music.163.com/',
-            Accept: 'application/json, text/plain, */*',
-          },
+        payload = await tryLoad('https://music.163.com/api/v6/playlist/detail?id=3778678&n=20', Math.min(Math.max(timeoutMs, 3000), 6000), {
+          'User-Agent': userAgent,
+          Referer: 'https://music.163.com/',
+          Accept: 'application/json, text/plain, */*',
         });
-      } catch (error) {
-        throw new UpstreamError('热门推荐加载失败：' + (error instanceof Error ? error.message : '网络错误'));
+      } catch (primaryError) {
+        try {
+          payload = await tryLoad(NETEASE_CHART_MIRROR, Math.max(timeoutMs, 10000), {
+            'User-Agent': userAgent,
+            Accept: 'application/json, text/plain, */*',
+          });
+        } catch (mirrorError) {
+          failure = mirrorError;
+        }
       }
-      const list = payload && payload.playlist && Array.isArray(payload.playlist.tracks) ? payload.playlist.tracks : [];
+      if (!payload) {
+        throw new UpstreamError('热门推荐加载失败：' + (failure instanceof Error ? failure.message : '网络错误'));
+      }
       const tracks = [];
-      for (const song of list) {
-        if (!song || song.id === undefined || song.id === null || !song.name) continue;
-        const ar = Array.isArray(song.ar) ? song.ar : [];
-        const al = song.al || {};
-        const types = [];
-        const typeMap = {};
-        const add = (type, size) => { if (size) { types.push({ type, size: String(size) }); typeMap[type] = { size: String(size) }; } };
-        add('128k', song.l && song.l.size);
-        add('320k', song.h && song.h.size);
-        add('flac', song.sq && song.sq.size);
-        add('flac24bit', song.hr && song.hr.size);
-        const item = {
-          singer: ar.map((a) => a && a.name).filter(Boolean).join('、'),
-          name: song.name,
-          albumName: al.name || '',
-          albumId: al.id || '',
-          source: 'wy',
-          interval: Math.round((Number(song.dt) || 0) / 1000),
-          songmid: song.id,
-          img: al.picUrl || null,
-          lrc: null,
-          types,
-          _types: typeMap,
-          typeUrl: {},
-        };
-        const track = lxItemToTrack('wy', item, config.id);
-        if (track) tracks.push(track);
-        if (tracks.length >= 12) break;
+      if (Array.isArray(payload)) {
+        // Meting 镜像： [{ name, artist, url, pic, lrc }]，url 形如 ...&type=url&id=<歌曲id>
+        for (const song of payload) {
+          if (!song || typeof song.name !== 'string' || !song.name) continue;
+          const songmid = mirrorSongId(song);
+          if (!songmid) continue;
+          const cover = mirrorCover(song.pic);
+          const item = {
+            singer: typeof song.artist === 'string' ? song.artist : '',
+            name: song.name,
+            albumName: '',
+            albumId: '',
+            source: 'wy',
+            interval: 0,
+            songmid,
+            img: cover,
+            lrc: null,
+            types: [],
+            _types: {},
+            typeUrl: {},
+          };
+          const track = lxItemToTrack('wy', item, config.id);
+          if (track) tracks.push(track);
+          if (tracks.length >= 12) break;
+        }
+      } else {
+        const list = payload && payload.playlist && Array.isArray(payload.playlist.tracks) ? payload.playlist.tracks : [];
+        for (const song of list) {
+          if (!song || song.id === undefined || song.id === null || !song.name) continue;
+          const ar = Array.isArray(song.ar) ? song.ar : [];
+          const al = song.al || {};
+          const types = [];
+          const typeMap = {};
+          const add = (type, size) => { if (size) { types.push({ type, size: String(size) }); typeMap[type] = { size: String(size) }; } };
+          add('128k', song.l && song.l.size);
+          add('320k', song.h && song.h.size);
+          add('flac', song.sq && song.sq.size);
+          add('flac24bit', song.hr && song.hr.size);
+          const item = {
+            singer: ar.map((a) => a && a.name).filter(Boolean).join('、'),
+            name: song.name,
+            albumName: al.name || '',
+            albumId: al.id || '',
+            source: 'wy',
+            interval: Math.round((Number(song.dt) || 0) / 1000),
+            songmid: song.id,
+            img: al.picUrl || null,
+            lrc: null,
+            types,
+            _types: typeMap,
+            typeUrl: {},
+          };
+          const track = lxItemToTrack('wy', item, config.id);
+          if (track) tracks.push(track);
+          if (tracks.length >= 12) break;
+        }
       }
       return { tracks, page: 1, hasMore: false, keyword: '', sourceId: config.id, provider: 'wy' };
     },

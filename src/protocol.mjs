@@ -3,6 +3,7 @@ export const PACKAGE_ID = 'dsh-audio-cinema';
 export const NAMESPACE = 'cinema';
 export const STREAM_PREFIX = '/audio-cinema/stream/';
 export const MAX_CONFIG_BYTES = 512 * 1024;
+export const MAX_BACKUP_BYTES = 4 * 1024 * 1024;
 export const QUALITYS = ['128k', '320k', 'flac', 'flac24bit'];
 export const PLAY_MODES = ['list', 'single', 'shuffle'];
 export const FILM_PLAY_PREFIX = '/audio-cinema/film/play/';
@@ -83,7 +84,7 @@ export function parseAction(value) {
       if (!hasUrl && !hasText) throw new TypeError('请提供音源配置内容或地址');
       if (hasUrl) return { type: 'source.import', input: { url: httpUrl(input.url.trim(), '音源地址', 4096) } };
       const body = input.text.trim();
-      if (body.length > MAX_CONFIG_BYTES) throw new TypeError('音源配置过大（上限 512 KB）');
+      if (body.length > MAX_BACKUP_BYTES) throw new TypeError('导入内容过大（上限 4 MB）');
       return { type: 'source.import', input: { text: body } };
     }
     case 'source.remove':
@@ -344,6 +345,20 @@ export function parseFilmActionResult(value) {
   return { state: value.state, info: typeof value.info === 'string' ? value.info.slice(0, 300) : '' };
 }
 
+export function parseSourceExport(value) {
+  object(value, '音源导出');
+  if (value.format !== 'audiocinema-music-backup' || value.version !== 1) throw new TypeError('音源导出格式无效');
+  if (!Array.isArray(value.sources) || value.sources.length > 100) throw new TypeError('音源导出列表无效');
+  return value;
+}
+
+export function parseFilmSitesExport(value) {
+  object(value, '影视站点导出');
+  if (value.format !== 'audiocinema-film-sites' || value.version !== 1) throw new TypeError('影视站点导出格式无效');
+  if (!Array.isArray(value.sites) || value.sites.length > 100) throw new TypeError('影视站点导出列表无效');
+  return value;
+}
+
 export function parseFilmSearchResult(value) {
   object(value, '影视搜索结果');
   if (!Array.isArray(value.groups) || value.groups.length > 200) throw new TypeError('影视搜索结果格式无效');
@@ -398,8 +413,10 @@ const METHODS = [
   { method: 'recommend', parameters: [], result: ['recommend:result', parseSearchResult] },
   { method: 'resolve', parameters: [['input', parseResolveInput]], result: ['resolve:result', parseResolveResult] },
   { method: 'lyric', parameters: [['input', parseLyricInput]], result: ['lyric:result', parseLyricResult] },
+  { method: 'exportSources', parameters: [], result: ['exportSources:result', parseSourceExport] },
   { method: 'filmState', parameters: [], result: ['filmState:result', parseFilmSnapshot] },
   { method: 'filmAction', parameters: [['input', parseFilmAction]], result: ['filmAction:result', parseFilmActionResult] },
+  { method: 'filmExportSites', parameters: [], result: ['filmExportSites:result', parseFilmSitesExport] },
   { method: 'filmSearch', parameters: [['input', parseFilmSearchInput]], result: ['filmSearch:result', parseFilmSearchResult] },
   { method: 'filmHome', parameters: [], result: ['filmHome:result', parseFilmHomeResult] },
   { method: 'filmBrowse', parameters: [['input', parseFilmBrowseInput]], result: ['filmBrowse:result', parseFilmBrowseResult] },

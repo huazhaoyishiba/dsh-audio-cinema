@@ -4,7 +4,8 @@
 
 ## 导入入口
 
-- 「影视 → 站点」页的「导入站点源」：可填配置文件地址（如 `https://example.com/film-sites.json`），也可直接填一个站点接口地址（自动识别为 T1 JSON）；或在文本框粘贴 JSON，或选择本地 JSON 文件（zyfun 备份一般是导出得到的 `.json`）。
+- 从音乐或影视页面打开「设置」，点「管理站点」进入内嵌管理子页，再点「导入站点」展开表单；设置主菜单的「导入站点」或首次使用的空态页也可展开导入。没有站点、配置尚在读取或读取失败时，这两个设置入口始终可点，进入管理子页会直接展开表单（读取失败时保留错误说明和「重试」）；已有站点时进入管理只展示列表。可填配置文件地址（如 `https://example.com/film-sites.json`），也可直接填一个站点接口地址（自动识别为 T1 JSON）；或在文本框粘贴 JSON，或选择本地 JSON 文件（zyfun 备份一般是导出得到的 `.json`）。导入后在同一个管理子页内设当前、停用/启用或移除站点。
+- 在同一个内嵌管理页点「导出站点」会下载 `audiocinema-film-sites-YYYYMMDD-HHmmss.json`（`format: "audiocinema-film-sites"`，`version: 1`），包含每个站点的 `id`、`name`、`api`、`playUrl`、`search`、`group`、`type`、`ext`、`categories` 与 `isActive`，并记录 `currentSiteId` 和导出时间；不包含观看历史、收藏与播放进度。备份可通过「导入站点」重新导入或迁移到另一台机器，同 id 站点会更新而不会重复追加，停用状态与可用的当前站点会一并恢复；没有站点时按钮禁用。
 - 示例见 `examples/film-sites.example.json`。
 - 配置文件必须能经 `http(s)` 直接取到；最大 1MB。
 

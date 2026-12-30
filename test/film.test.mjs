@@ -621,3 +621,67 @@ test('播放页 HTML 内嵌 m3u8：嗅探并校验后可按 HLS 线路播放', a
   assert.equal(played.status, 200);
   assert.match(String(played.body), /#EXTM3U/);
 });
+
+test('影视引擎：导出站点备份保留配置、启用状态与当前站点，并可在新实例中恢复', async () => {
+  const store = createStore();
+  const clock = 1700000000000;
+  const offline = async () => { throw new Error('导出导入测试不应访问上游'); };
+  const film = createFilmEngine({ load: async () => store.value, save: async (value) => { store.value = value; }, fetchImpl: offline, now: () => clock });
+  await assert.rejects(() => film.exportSites(), /还没有可导出的影视站点/);
+
+  const custom = {
+    name: '自定义站', api: 'https://custom.test/api', type: 1, group: '测试分组', search: false,
+    playUrl: 'json:https://custom.test/play', ext: { token: 'x', a: 1 }, categories: '电影,剧集',
+  };
+  const imported = await film.dispatch({ type: 'source.import', input: { text: JSON.stringify({ site: [...SITE_CONFIG.site, custom] }) } });
+  assert.equal(imported.state.sources.length, 5);
+  const byName = Object.fromEntries(imported.state.sources.map((site) => [site.name, site]));
+  await film.dispatch({ type: 'source.toggle', id: byName['T0源'].id, enabled: false });
+  await film.dispatch({ type: 'settings.update', settings: { currentSiteId: byName['自定义站'].id, scope: 'all' } });
+
+  const backup = await film.exportSites();
+  assert.equal(backup.format, 'audiocinema-film-sites');
+  assert.equal(backup.version, 1);
+  assert.equal(backup.exportedAt, new Date(clock).toISOString());
+  assert.equal(backup.currentSiteId, byName['自定义站'].id);
+  assert.equal(backup.sites.length, 5);
+  const exportedCustom = backup.sites.find((site) => site.name === '自定义站');
+  assert.equal(exportedCustom.id, byName['自定义站'].id);
+  assert.equal(exportedCustom.api, 'https://custom.test/api');
+  assert.equal(exportedCustom.playUrl, 'json:https://custom.test/play');
+  assert.equal(exportedCustom.search, false);
+  assert.equal(exportedCustom.group, '测试分组');
+  assert.equal(exportedCustom.ext, JSON.stringify(custom.ext));
+  assert.equal(exportedCustom.categories, '电影,剧集');
+  assert.equal(exportedCustom.isActive, true);
+  const exportedDisabled = backup.sites.find((site) => site.name === 'T0源');
+  assert.equal(exportedDisabled.isActive, false, '停用状态随备份保存');
+  assert.equal(exportedDisabled.type, 0);
+  assert.equal(backup.sites.find((site) => site.name === '脚本源').isActive, false);
+
+  const targetStore = createStore();
+  const target = createFilmEngine({ load: async () => targetStore.value, save: async (value) => { targetStore.value = value; }, fetchImpl: offline, now: () => clock + 5000 });
+  const restored = await target.dispatch({ type: 'source.import', input: { text: JSON.stringify(backup) } });
+  assert.equal(restored.state.sources.length, 5);
+  const restoredByName = Object.fromEntries(restored.state.sources.map((site) => [site.name, site]));
+  for (const name of ['T1源', 'T0源', '脚本源', '故障源', '自定义站']) {
+    assert.equal(restoredByName[name].id, byName[name].id, `${name} 的稳定 id 保持一致`);
+  }
+  assert.equal(restoredByName['T0源'].isActive, false);
+  assert.equal(restoredByName['T0源'].type, 0);
+  assert.equal(restoredByName['T0源'].supported, true);
+  assert.equal(restoredByName['脚本源'].supported, false);
+  assert.equal(restoredByName['脚本源'].isActive, false);
+  assert.equal(restoredByName['自定义站'].search, false);
+  assert.equal(restoredByName['自定义站'].playUrl, 'json:https://custom.test/play');
+  assert.equal(restoredByName['自定义站'].group, '测试分组');
+  assert.equal(restoredByName['自定义站'].ext, JSON.stringify(custom.ext));
+  assert.equal(restoredByName['自定义站'].categories, '电影,剧集');
+  assert.equal(restored.state.settings.currentSiteId, byName['自定义站'].id, '备份时的当前站点被恢复');
+  assert.deepEqual((await target.exportSites()).sites, backup.sites, '再次导出得到相同配置');
+
+  const again = await target.dispatch({ type: 'source.import', input: { text: JSON.stringify(backup) } });
+  assert.equal(again.state.sources.length, 5, '重复导入备份不会追加重复站点');
+  await assert.rejects(() => target.dispatch({ type: 'source.import', input: { text: JSON.stringify({ format: 'audiocinema-film-sites', version: 1, sites: [] }) } }), /配置里没有站点/);
+  assert.equal((await target.state()).sources.length, 5);
+});

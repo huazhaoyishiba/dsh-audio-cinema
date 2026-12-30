@@ -293,6 +293,59 @@ test('引擎：同地址重复导入只保留一份并替换脚本，移除后�
   assert.ok(url.length > 0);
 });
 
+test('引擎：导出落雪音源备份保留原始脚本、平台能力与来源，并可重新导入播放', async (t) => {
+  const { fetchImpl: baseFetch } = createMusicalFetch();
+  const sourceUrl = 'https://cfg.test/simple-lx.js';
+  const fetchImpl = async (url, options) => {
+    if (String(url) === sourceUrl) return new Response(SIMPLE_LX, { status: 200, headers: { 'content-type': 'text/javascript' } });
+    return baseFetch(url, options);
+  };
+  const store = { value: null };
+  const engine = createCinema({ load: () => store.value, save: (next) => { store.value = next; }, fetchImpl, timeoutMs: 5000 });
+  t.after(() => engine.dispose());
+  const imported = await engine.dispatch({ type: 'source.import', input: { url: sourceUrl } });
+  const source = imported.sources[0];
+  assert.equal(source.kind, 'lx');
+  const backup = await engine.exportSources();
+  assert.equal(backup.format, 'audiocinema-music-backup');
+  assert.equal(backup.activeSourceId, source.id);
+  assert.equal(backup.sources.length, 1);
+  const entry = backup.sources[0];
+  assert.equal(entry.kind, 'lx');
+  assert.equal(entry.id, source.id);
+  assert.equal(entry.script, SIMPLE_LX);
+  assert.equal(entry.originUrl, sourceUrl);
+  assert.deepEqual(entry.origin, { type: 'url', url: sourceUrl });
+  assert.equal('providers' in entry, false, '平台能力由脚本重新初始化得到，不写死在备份里');
+
+  const targetStore = { value: null };
+  const target = createCinema({ load: () => targetStore.value, save: (next) => { targetStore.value = next; }, fetchImpl, timeoutMs: 5000 });
+  t.after(() => target.dispose());
+  const restored = await target.dispatch({ type: 'source.import', input: { text: JSON.stringify(backup) } });
+  assert.equal(restored.activeSourceId, source.id);
+  const restoredSource = restored.sources[0];
+  assert.equal(restoredSource.kind, 'lx');
+  assert.equal(restoredSource.name, '测试落雪源');
+  assert.equal(restoredSource.origin.type, 'url');
+  assert.deepEqual(restoredSource.providers, source.providers);
+  assert.deepEqual(restoredSource.qualitys, source.qualitys);
+
+  const result = await target.search({ keyword: '晴天', provider: 'kw', limit: 2 });
+  assert.equal(result.tracks.length, 1);
+  const resolved = await target.resolveUrl({ track: result.tracks[0], quality: 'flac' });
+  assert.equal(resolved.quality, 'flac');
+  assert.equal(resolved.proxied, true);
+  assert.deepEqual((await target.exportSources()).sources, backup.sources);
+
+  // 备份里的脚本被改坏时不能替换掉已恢复的音源
+  const broken = { ...backup, sources: [{ ...entry, script: 'const x = 1' }] };
+  await assert.rejects(() => target.dispatch({ type: 'source.import', input: { text: JSON.stringify(broken) } }), /导入失败/);
+  const after = await target.state();
+  assert.equal(after.sources.length, 1);
+  assert.equal(after.activeSourceId, source.id);
+  assert.deepEqual(after.sources[0].providers, source.providers);
+});
+
 test('searchLx：五个平台的请求与解析（模拟上游响应）', async () => {
   const seen = [];
   const fetchImpl = async (url, options = {}) => {

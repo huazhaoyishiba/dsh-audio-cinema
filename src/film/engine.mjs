@@ -96,6 +96,7 @@ function parseImportContent(text, now) {
   if (!trimmed) throw new Error('导入内容为空');
   if (trimmed.length > MAX_IMPORT_CHARS) throw new Error('导入配置过大（上限 1MB）');
   let list;
+  let preferredRawId = null;
   if (!trimmed.includes('\n') && /^https?:\/\/\S+$/i.test(trimmed)) {
     list = [{ api: trimmed }];
   } else {
@@ -103,6 +104,7 @@ function parseImportContent(text, now) {
     try { data = JSON.parse(trimmed.replace(/^\uFEFF/, '')); } catch { throw new Error('无法解析导入内容：请粘贴合法的 JSON 配置或站点接口地址'); }
     if (Array.isArray(data)) list = data;
     else if (data && typeof data === 'object') {
+      if (data.format === 'audiocinema-film-sites' && typeof data.currentSiteId === 'string') preferredRawId = data.currentSiteId;
       // zyfun 的「完整备份」导出的是各数据表到行数组的映射，站点在 tbl_site。
       const containers = [data, data.data, data.db].filter((item) => item && typeof item === 'object');
       const backup = containers.find((item) => Array.isArray(item.tbl_site));
@@ -117,16 +119,18 @@ function parseImportContent(text, now) {
   if (!list.length) throw new Error('配置里没有站点');
   const sites = [];
   const errors = [];
+  let preferredCurrentSiteId = null;
   for (const entry of list.slice(0, MAX_SOURCES * 4)) {
     try {
       const site = normalizeImportSite(entry);
       site.createdAt = now();
       sites.push(site);
+      if (preferredRawId && typeof entry?.id === 'string' && entry.id === preferredRawId) preferredCurrentSiteId = site.id;
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
     }
   }
-  return { sites, errors };
+  return { sites, errors, preferredCurrentSiteId };
 }
 
 function coerceSite(raw) {
@@ -310,7 +314,10 @@ export function createFilmEngine({
             }
             if (!ADAPTERS.has(candidate.type)) unsupported++;
           }
-          next.settings.currentSiteId = pickCurrent(next, next.settings.currentSiteId);
+          const preferred = parsed.preferredCurrentSiteId
+            && next.sources.some((site) => site.id === parsed.preferredCurrentSiteId && site.isActive && ADAPTERS.has(site.type))
+            ? parsed.preferredCurrentSiteId : next.settings.currentSiteId;
+          next.settings.currentSiteId = pickCurrent(next, preferred);
           const parts = [`已导入 ${added} 个新站点`, `更新 ${updated} 个已有站点`];
           if (unsupported) parts.push(`${unsupported} 个类型暂不支持，已停用`);
           if (skippedErrors.length) parts.push(`跳过 ${skippedErrors.length} 个无效项（${skippedErrors[0].slice(0, 40)}）`);
@@ -783,9 +790,27 @@ export function createFilmEngine({
     return servePart(session, resource, { range, signal });
   }
 
+  /** 导出全部站点配置（含暂时停用/不支持的站点），可直接通过「导入站点」恢复。 */
+  async function exportSites() {
+    const current = await ready();
+    if (!current.sources.length) throw new Error('还没有可导出的影视站点');
+    return {
+      format: 'audiocinema-film-sites',
+      version: 1,
+      exportedAt: new Date(now()).toISOString(),
+      currentSiteId: current.settings.currentSiteId ?? null,
+      sites: current.sources.map((site) => ({
+        id: site.id, name: site.name, api: site.api, playUrl: site.playUrl, search: site.search,
+        group: site.group, type: site.type, ext: site.ext, categories: site.categories,
+        isActive: site.isActive,
+      })),
+    };
+  }
+
   return {
     async ensure() { await ready(); },
     async state() { return snapshot(await ready()); },
+    exportSites,
     dispatch, search, detail, home, browse, play, serve,
     sessionCount: () => sessions.size,
   };

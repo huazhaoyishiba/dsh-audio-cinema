@@ -4,10 +4,10 @@ import { pipeline } from 'node:stream/promises';
 import z from '@deepseek-ai/schemastery';
 import { z as schema } from 'zod';
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain';
-import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+import { bindTypertRemote } from '@deepseek-ai/dsh-typert-protocol';
 import { createCinema } from './engine.mjs';
 import { createFilmEngine } from './film/engine.mjs';
-import { PACKAGE_ID, INVOCATIONS, STREAM_PREFIX } from './protocol.mjs';
+import { PACKAGE_ID, NAMESPACE, INVOCATIONS, STREAM_PREFIX } from './protocol.mjs';
 
 export const name = 'dsh-audio-cinema';
 export const inject = ['storageDomain', 'typert'];
@@ -124,11 +124,12 @@ function nodeStreamHandler(responseOf, failureText) {
   };
 }
 
-export class CinemaService extends TypertRemoteService {
-  constructor(ctx, engine, film) {
-    super(ctx, 'cinema');
+// 端点只依赖两个引擎。由宿主注册普通服务，避免旧版 Typert 在新版 Cordis 上读取 ctx.root。
+export class CinemaService {
+  constructor(engine, film) {
     this.engine = engine;
     this.film = film;
+    this.typertRemote = bindTypertRemote(this, NAMESPACE);
   }
   state() {
     return this.engine.state();
@@ -148,11 +149,17 @@ export class CinemaService extends TypertRemoteService {
   lyric(input) {
     return this.engine.lyric(input);
   }
+  exportSources() {
+    return this.engine.exportSources();
+  }
   filmState() {
     return this.film.state();
   }
   filmAction(input) {
     return this.film.dispatch(input);
+  }
+  filmExportSites() {
+    return this.film.exportSites();
   }
   filmSearch(input) {
     return this.film.search(input);
@@ -199,7 +206,7 @@ export async function apply(ctx, config) {
     await filmDomain.close();
     await domain.close();
   });
-  new CinemaService(ctx, engine, film);
+  ctx.provide(NAMESPACE, new CinemaService(engine, film));
   ctx.typert.register({ package: PACKAGE_ID, face: 'host', schemas: [], model: { services: [], events: [], objects: [] }, invocations: INVOCATIONS });
 
   // 音频流路由：匿名可达，但只能读取由 resolve 签发的随机票据，票据不可猜测且会过期。

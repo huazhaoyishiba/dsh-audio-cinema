@@ -22,9 +22,11 @@ const ICONS = {
   lyrics: '<path d="M4 5h16v11H9l-5 4V5z"/><path d="M8 9h8"/><path d="M8 12h5"/>',
   queue: '<path d="M4 6h12"/><path d="M4 11h12"/><path d="M4 16h7"/><circle cx="17" cy="17" r="2"/><path d="M19 17V9l3-1"/>',
   close: '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
+  arrowLeft: '<path d="M19 12H5"/><path d="M11 18l-6-6 6-6"/>',
   plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
   upload: '<path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  download: '<path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
   trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/>',
   check: '<path d="M5 12l5 5L20 7"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
@@ -33,6 +35,7 @@ const ICONS = {
   external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   chevronDown: '<path d="M6 9l6 6 6-6"/>',
   film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M8 5v14M16 5v14M3 9.5h5M3 14.5h5M16 9.5h5M16 14.5h5"/>',
+  server: '<rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01"/><path d="M7 16.5h.01"/>',
   widget: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 15h10M8 8h8"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
 };
@@ -116,9 +119,10 @@ function ListColumns() {
     ['#', '歌曲', '歌手', '专辑', '时长', '收藏'].map((name) => h('span', { key: name }, name)));
 }
 
-/** 音乐首页的热门推荐：数据来自宿主 recommend（网易云热歌榜），点击卡片即可播放；不支持时静默不显示。 */
+/** 音乐首页的热门推荐：数据来自宿主 recommend（网易云热歌榜），点击卡片即可播放；音源不支持时静默不显示，加载失败时显示原因并可重试。 */
 function RecommendPanel({ player, rpc, activeId }) {
   const [rec, setRec] = React.useState({ loading: true, tracks: [], error: '' });
+  const [attempt, setAttempt] = React.useState(0);
   React.useEffect(() => {
     let alive = true;
     if (!rpc || typeof rpc.recommend !== 'function' || !activeId) {
@@ -132,18 +136,30 @@ function RecommendPanel({ player, rpc, activeId }) {
     Promise.resolve(request).then((result) => {
       if (!alive) return;
       setRec({ loading: false, tracks: Array.isArray(result?.tracks) ? result.tracks : [], error: '' });
-    }).catch(() => {
-      if (alive) setRec({ loading: false, tracks: [], error: '' });
+    }).catch((error) => {
+      if (alive) setRec({ loading: false, tracks: [], error: (error && error.message) || '网络错误' });
     });
     return () => { alive = false; };
-  }, [activeId, rpc]);
+  }, [activeId, rpc, attempt]);
   if (rec.loading) {
     return h('section', { className: 'ac-recommend' },
       h('div', { className: 'ac-recommend-head' },
         h('span', { className: 'ac-recommend-title' }, '热门推荐'),
         h('span', { className: 'ac-recommend-sub' }, '正在加载…')));
   }
-  if (!rec.tracks.length) return null;
+  if (!rec.tracks.length) {
+    if (!rec.error) return null;
+    return h('section', { className: 'ac-recommend' },
+      h('div', { className: 'ac-recommend-head' },
+        h('span', { className: 'ac-recommend-title' }, '热门推荐'),
+        h('span', { className: 'ac-recommend-sub' }, '加载失败')),
+      h('div', { className: 'ac-recommend-error', role: 'status' },
+        h('span', { className: 'ac-recommend-error-text' }, rec.error),
+        h('button', {
+          type: 'button', className: 'ac-btn ac-btn-ghost',
+          onClick: () => { setRec((prev) => ({ ...prev, loading: true, error: '' })); setAttempt((n) => n + 1); },
+        }, '重试')));
+  }
   return h('section', { className: 'ac-recommend' },
     h('div', { className: 'ac-recommend-head' },
       h('span', { className: 'ac-recommend-title' }, '热门推荐'),
@@ -269,11 +285,29 @@ function HistoryView({ player }) {
   );
 }
 
-function SourcesView({ player }) {
+/** 设置面板内嵌的音源管理页：沿用音源卡片，但把导入表单放在面板内部，不再切到独立主视图。 */
+function SourceManager({ player, rpc }) {
   const state = player.state;
   const snapshot = state.snapshot;
-  if (!snapshot) return null;
-  const importButton = h('button', { className: 'ac-btn ac-btn-primary', type: 'button', onClick: () => player.openImport(true) }, h(Icon, { name: 'plus', size: 16 }), h('span', null, '导入音源'));
+  const [exporting, setExporting] = React.useState(false);
+  const [notice, setNotice] = React.useState(null);
+  if (!snapshot) return h('div', { className: 'ac-manager-loading' }, h('span', { className: 'ac-spinner' }), h('span', null, '正在读取音源配置…'));
+  const activeSource = snapshot.sources.find((item) => item.id === snapshot.activeSourceId) ?? null;
+  const canExport = snapshot.sources.length > 0 && typeof rpc?.exportSources === 'function';
+  const exportSources = async () => {
+    if (exporting || !canExport) return;
+    setExporting(true);
+    setNotice(null);
+    try {
+      const backup = await rpc.exportSources();
+      Controls.downloadJsonFile(backup, Controls.exportFilename('music'));
+      setNotice({ kind: 'ok', text: `已导出 ${backup.sources.length} 个音源，可通过「导入音源」恢复。` });
+    } catch (error) {
+      setNotice({ kind: 'error', text: `导出失败：${error instanceof Error ? error.message : String(error)}` });
+    } finally {
+      setExporting(false);
+    }
+  };
   const cards = snapshot.sources.map((source) => {
     const active = source.id === snapshot.activeSourceId;
     return h('div', { key: source.id, className: `ac-source-card${active ? ' is-active' : ''}` },
@@ -293,12 +327,28 @@ function SourcesView({ player }) {
         source.origin?.type === 'url' && source.origin.url ? h('div', { className: 'ac-source-meta-row' }, h('span', { className: 'ac-meta-label' }, '配置来源'), h('span', { className: 'ac-source-origin', title: source.origin.url }, source.origin.url)) : null),
     );
   });
-  return h(React.Fragment, null,
-    h('div', { className: 'ac-sources-top' },
-      h('div', { className: 'ac-sources-intro' }, h('h2', null, '音源管理'), h('p', null, '管理落雪音乐自定义源和 JSON 配置，切换当前使用的音源。')),
-      importButton),
-    h('div', { className: 'ac-source-grid' }, cards),
-  );
+  return h('div', { className: 'ac-source-manager', 'data-music-manager': '' },
+    h('div', { className: 'ac-manager-bar' },
+      h('div', { className: 'ac-manager-summary' },
+        h('strong', null, `已导入 ${snapshot.sources.length} 个音源`),
+        h('span', { title: activeSource ? activeSource.name : '' }, activeSource ? `当前音源：${activeSource.name}` : '尚未启用音源')),
+      h('div', { className: 'ac-manager-actions' },
+        h('button', {
+          className: 'ac-btn ac-btn-ghost ac-manager-export', type: 'button', 'data-source-export': '',
+          title: canExport ? `导出全部 ${snapshot.sources.length} 个音源为 JSON` : '还没有可导出的音源',
+          disabled: exporting || !canExport, onClick: exportSources,
+        }, h(Icon, { name: 'download', size: 15 }), h('span', null, exporting ? '导出中…' : '导出音源')),
+        h('button', {
+          className: `ac-btn ac-manager-toggle ${state.importOpen ? 'ac-btn-ghost' : 'ac-btn-primary'}`,
+          type: 'button', 'data-source-import-toggle': '', 'aria-expanded': state.importOpen ? 'true' : 'false',
+          disabled: state.importBusy, onClick: () => player.openImport(!state.importOpen),
+        }, h(Icon, { name: state.importOpen ? 'close' : 'plus', size: 15 }), h('span', null, state.importOpen ? '收起导入' : '导入音源')))),
+    notice ? h('div', { className: `ac-manager-notice is-${notice.kind}`, role: 'status', 'data-source-export-notice': '' }, notice.text) : null,
+    state.importOpen ? h('div', { className: 'ac-manager-import' }, h(MusicImport, { player })) : null,
+    cards.length
+      ? h('div', { className: 'ac-source-grid' }, cards)
+      : h('div', { className: 'ac-manager-empty' }, '还没有导入音源。点击「导入音源」选择 JS/JSON 文件，或粘贴落雪自定义源地址。'),
+    h('p', { className: 'ac-manager-tip' }, '切换与移除即时生效；移除当前音源后会自动选用其他可用音源。'));
 }
 
 function PlayBar({ player }) {
@@ -328,7 +378,7 @@ function PlayBar({ player }) {
   const nowText = track?.title ? (state.status === 'error' ? (state.error || '播放失败') : fmtTime(state.position)) : '0:00';
   return h('footer', { className: `ac-playbar${playing ? ' is-playing' : ''}${state.status === 'error' ? ' is-error' : ''}` },
     h('div', { className: 'ac-bar-left' },
-      h('button', {
+      !state.lyricsOpen && h('button', {
         className: 'ac-bar-cover', type: 'button', title: track ? '打开歌词' : '暂无播放', 'aria-label': '打开歌词',
         disabled: !track, onClick: () => player.toggleLyrics(true),
       }, h(TrackCover, { track })),
@@ -367,16 +417,14 @@ function LyricsOverlay({ player }) {
   React.useEffect(() => setCoverFailed(false), [coverUrl]);
   const listRef = React.useRef(null);
   const current = state.lyrics.current;
-  const lineSig = state.lyrics.lines.map((line) => line.text).join('\n');
   React.useEffect(() => {
-    if (!state.lyricsOpen) return;
     const box = listRef.current;
     if (!box) return;
-    const active = box.children[current];
+    const active = box.children[Math.max(0, current)];
     if (active && typeof active.scrollIntoView === 'function') {
       try { active.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { active.scrollIntoView(); }
     }
-  }, [state.lyricsOpen, current, lineSig, state.lyrics.loading, state.lyrics.error]);
+  }, [current, state.lyrics.lines, state.lyrics.loading, state.lyrics.error]);
   const showCover = !!coverUrl && !coverFailed;
   const lyricBgStyle = coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, '%22')}")` } : undefined;
   let linesNode;
@@ -387,7 +435,7 @@ function LyricsOverlay({ player }) {
   } else {
     linesNode = state.lyrics.lines.map((line, index) => h('div', { key: index, className: `ac-lyric-line${index === current ? ' is-current' : ''}${index < current ? ' is-past' : ''}`, role: 'listitem', 'data-index': String(index) }, line.text));
   }
-  return h('div', { className: 'ac-lyrics-overlay', hidden: !state.lyricsOpen },
+  return h('div', { className: 'ac-lyrics-overlay' },
     h('div', { className: 'ac-lyric-bg', style: lyricBgStyle }),
     h('div', { className: 'ac-lyric-content' },
       h('button', { className: 'ac-overlay-close', type: 'button', title: '关闭歌词', 'aria-label': '关闭歌词', onClick: () => player.toggleLyrics(false) }, h(Icon, { name: 'close', size: 20 })),
@@ -398,6 +446,7 @@ function LyricsOverlay({ player }) {
         h('div', { className: 'ac-lyric-title' }, track ? track.title : ''),
         h('div', { className: 'ac-lyric-artist' }, track ? (track.artist || '未知歌手') : '')),
       h('div', { className: 'ac-lyric-right' }, h('div', { className: 'ac-lyric-lines', role: 'list', ref: listRef }, linesNode))),
+    h(PlayBar, { player }),
   );
 }
 
@@ -431,16 +480,17 @@ function ImportModal({ player }) {
       h(MusicImport, { player })));
 }
 
-/** 音乐与影视共用的设置面板：播放偏好与工作区偏好集中在这里，不再占用各自主区工具栏。 */
+/** 音乐与影视共用的设置面板：播放偏好、工作区偏好与开源致谢集中在这里，不再占用各自主区工具栏。 */
 function SettingsPanel({
-  open,
   onClose,
   player,
   version,
   floatingReturnEnabled,
   onFloatingReturnChange,
-  onManageSources,
-  onImportSource,
+  pane = 'settings',
+  onPaneChange,
+  film,
+  rpc,
 }) {
   const state = usePlayerTick(player);
   const snapshot = state.snapshot;
@@ -448,27 +498,71 @@ function SettingsPanel({
   const qualities = active?.qualitys ?? [];
   const currentQuality = snapshot?.settings?.quality ?? '';
   const qualityValue = qualities.includes(currentQuality) ? currentQuality : (qualities[0] ?? '');
+  const filmSnapshot = film.snapshot;
+  const filmSources = Array.isArray(filmSnapshot?.sources) ? filmSnapshot.sources : [];
+  const supportedSites = filmSources.filter((site) => site && site.supported);
+  const hasEnabledSite = supportedSites.some((site) => site.isActive);
+  const wantedFilmSite = filmSnapshot?.settings?.currentSiteId;
+  const currentFilmSite = filmSources.find((site) => site.id === wantedFilmSite)
+    || supportedSites.find((site) => site.isActive) || supportedSites[0] || null;
+  const filmScopeValue = filmSnapshot?.settings?.scope === 'all' ? 'all' : 'site';
+  const filmSiteOptions = supportedSites.map((site) => ({
+    value: site.id,
+    label: `${site.name}${site.isActive === false ? '（已停用）' : ''}`,
+    disabled: site.isActive === false && site.id !== currentFilmSite?.id,
+  }));
+  if (currentFilmSite && !filmSiteOptions.some((item) => item.value === currentFilmSite.id)) {
+    filmSiteOptions.unshift({
+      value: currentFilmSite.id,
+      label: `${currentFilmSite.name}${currentFilmSite.supported ? '（已停用）' : '（暂不支持）'}`,
+      disabled: true,
+    });
+  }
   const sheetRef = React.useRef(null);
   const closeRef = React.useRef(null);
+  const backTriggerRef = React.useRef(null);
+  const backRef = React.useRef(null);
+  const creditsOpen = pane === 'credits';
+  const managingMusic = pane === 'sources';
+  const managingFilm = pane === 'sites';
+  const isManager = managingMusic || managingFilm;
+  const isSubpane = pane !== 'settings';
+  const setPane = (next, trigger) => {
+    backTriggerRef.current = trigger.dataset.settingAction;
+    onPaneChange(next);
+  };
 
   React.useEffect(() => {
-    if (!open) return undefined;
     const earlier = typeof document !== 'undefined' ? document.activeElement : null;
-    const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => {
-      if (closeRef.current) closeRef.current.focus();
-    }) : null;
     return () => {
-      if (frame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
       if (earlier && earlier.isConnected && typeof earlier.focus === 'function') earlier.focus();
     };
-  }, [open]);
+  }, []);
+
+  React.useEffect(() => {
+    const sheet = sheetRef.current;
+    sheet.scrollTop = 0;
+    const trigger = backTriggerRef.current && sheet.querySelector(`[data-setting-action="${backTriggerRef.current}"]`);
+    const target = isSubpane ? backRef.current : trigger || closeRef.current;
+    target?.focus();
+  }, [pane]);
 
   const onBackdrop = (event) => {
     if (event.target === event.currentTarget) onClose();
   };
+  const leaveSubpane = () => {
+    if (managingMusic && state.importOpen && !state.importBusy) player.openImport(false);
+    onPaneChange('settings');
+  };
   const onSheetKeyDown = (event) => {
+    if (event.key === 'Escape' && isSubpane) {
+      event.preventDefault();
+      event.stopPropagation();
+      leaveSubpane();
+      return;
+    }
     if (event.key !== 'Tab' || !sheetRef.current) return;
-    const items = sheetRef.current.querySelectorAll('button:not([disabled]), select:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])');
+    const items = sheetRef.current.querySelectorAll('button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])');
     if (!items.length) return;
     const first = items[0];
     const last = items[items.length - 1];
@@ -489,7 +583,7 @@ function SettingsPanel({
   const qualityRow = h('div', { className: 'ac-setting-row' },
     h('div', { className: 'ac-setting-copy' },
       h('div', { className: 'ac-setting-label' }, '音乐音质'),
-      h('p', { className: 'ac-setting-desc' }, '在线播放时优先请求的音质，以当前音源支持为准。')),
+      h('p', { className: 'ac-setting-desc' }, active ? '可选音质取决于当前音源。' : '导入音源后即可选择音质。')),
     h(Controls.Select, {
       className: 'ac-select-setting', value: qualityValue,
       options: qualities.map((item) => ({ value: item, label: QUALITY_LABELS[item] ?? item })),
@@ -498,10 +592,37 @@ function SettingsPanel({
       disabled: qualities.length <= 1, align: 'right',
     }));
 
+  const filmScopeRow = h('div', { className: 'ac-setting-row', 'data-setting-row': 'film-scope' },
+    h('div', { className: 'ac-setting-copy' },
+      h('div', { className: 'ac-setting-label' }, '影视搜索范围'),
+      h('p', { className: 'ac-setting-desc' }, filmScopeValue === 'all' ? '搜索所有已启用且支持搜索的站点。' : '只搜索下方选中的站点。')),
+    h(Controls.Select, {
+      className: 'ac-select-setting', value: filmScopeValue,
+      options: [{ value: 'site', label: '当前站点' }, { value: 'all', label: '全部启用站点' }],
+      onChange: film.changeScope, ariaLabel: '影视搜索范围',
+      title: '影视搜索范围',
+      disabled: !filmSnapshot || !supportedSites.length, align: 'right',
+    }));
+
+  const filmSiteDesc = currentFilmSite?.supported
+    ? '用于首页推荐和单站搜索。'
+    : '当前站点暂不支持播放，请选择其他支持的站点。';
+  const filmSiteRow = h('div', { className: 'ac-setting-row', 'data-setting-row': 'film-site' },
+    h('div', { className: 'ac-setting-copy' },
+      h('div', { className: 'ac-setting-label' }, '当前站点'),
+      h('p', { className: 'ac-setting-desc' }, filmSiteDesc)),
+    h(Controls.Select, {
+      className: 'ac-select-setting', value: currentFilmSite?.id ?? '',
+      options: filmSiteOptions,
+      onChange: film.switchSiteById, ariaLabel: '当前影视站点',
+      title: currentFilmSite ? `当前站点：${currentFilmSite.name}` : '还没有可用的影视站点',
+      disabled: !filmSnapshot || filmSiteOptions.length <= 1, align: 'right',
+    }));
+
   const returnRow = h('div', { className: 'ac-setting-row' },
     h('div', { className: 'ac-setting-copy' },
       h('div', { className: 'ac-setting-label' }, '悬浮播放器'),
-      h('p', { className: 'ac-setting-desc' }, '离开音影院后保留悬浮播放器：可拖动、展开搜歌与播放控制，也能一键回到音影院。')),
+      h('p', { className: 'ac-setting-desc' }, '离开音影院后仍可搜歌和控制播放。')),
     h('button', {
       className: 'ac-settings-switch',
       type: 'button',
@@ -515,38 +636,113 @@ function SettingsPanel({
     }, h('span', { className: 'ac-settings-switch-track', 'aria-hidden': 'true' },
       h('span', { className: 'ac-settings-switch-knob' }))));
 
-  const sourceBlock = h('div', { className: 'ac-setting-block' },
+  const musicSourceBlock = h('div', { className: 'ac-setting-block', 'data-setting-block': 'music-sources' },
     h('div', { className: 'ac-setting-copy' },
       h('div', { className: 'ac-setting-label' }, '音源管理'),
       h('p', {
         className: 'ac-setting-desc ac-setting-source-name',
         title: active ? active.name : '',
-      }, active ? active.name : '尚未导入音源，导入后才能搜索和播放。')),
+      }, active ? active.name : '尚未导入音源')),
     h('div', { className: 'ac-setting-actions' },
-      h('button', { className: 'ac-setting-btn', type: 'button', onClick: onImportSource },
+      h('button', {
+        className: 'ac-setting-btn', type: 'button', 'data-setting-action': 'import-source',
+        onClick: (event) => { player.openImport(true); setPane('sources', event.currentTarget); },
+      },
         h(Icon, { name: 'plus', size: 15 }),
         h('span', null, '导入音源')),
-      h('button', { className: 'ac-setting-btn is-primary', type: 'button', onClick: onManageSources },
-        h('span', null, '管理音源'))));
+      h('button', {
+        className: 'ac-setting-btn is-primary', type: 'button', 'data-setting-action': 'sources',
+        onClick: (event) => { player.openImport(false); setPane('sources', event.currentTarget); },
+      },
+        h(Icon, { name: 'music', size: 15 }), h('span', null, '管理音源'))));
 
-  return h('div', { className: 'ac-settings-layer', hidden: !open, 'data-settings-layer': '' },
+  const siteSummary = film.fatal ? '未能读取列表，仍可尝试导入。'
+    : !filmSnapshot ? '正在读取站点，可直接导入。'
+    : !filmSources.length ? '尚未导入站点，可从这里添加。'
+    : !hasEnabledSite ? '暂无可用站点，请启用或导入站点。'
+    : `已导入 ${filmSources.length} 个站点`;
+  const filmSourceBlock = h('div', { className: 'ac-setting-block', 'data-setting-block': 'film-sites' },
+    h('div', { className: 'ac-setting-copy' },
+      h('div', { className: 'ac-setting-label' }, '站点管理'),
+      h('p', { className: 'ac-setting-desc' }, siteSummary)),
+    h('div', { className: 'ac-setting-actions' },
+      h('button', {
+        className: `ac-setting-btn${filmSources.length ? '' : ' is-primary'}`, type: 'button',
+        'data-film-import': '', 'data-setting-action': 'import-site',
+        onClick: (event) => { film.showImport(); setPane('sites', event.currentTarget); },
+      }, h(Icon, { name: 'plus', size: 15 }), h('span', null, '导入站点')),
+      h('button', {
+        className: `ac-setting-btn${filmSources.length ? ' is-primary' : ''}`, type: 'button',
+        'data-film-manage': '', 'data-setting-action': 'sites',
+        onClick: (event) => {
+          if (!filmSources.length) film.showImport();
+          setPane('sites', event.currentTarget);
+        },
+      }, h(Icon, { name: 'server', size: 15 }), h('span', null, '管理站点'))));
+
+  const creditsTrigger = h('button', {
+    'data-setting-action': 'credits',
+    className: 'ac-settings-credits-trigger',
+    type: 'button',
+    'data-open-credits': '',
+    title: '查看开源致谢与许可证',
+    onClick: (event) => setPane('credits', event.currentTarget),
+  }, '开源致谢');
+  const versionNode = h('span', { className: 'ac-settings-version' }, `音影院 ${versionLabel}`);
+  const footerRight = creditsOpen || isManager
+    ? versionNode
+    : h('div', { className: 'ac-settings-foot-links' }, creditsTrigger, versionNode);
+  const footerNote = creditsOpen
+    ? '点击项目主页或许可证全文，将在新窗口打开。'
+    : isManager ? '更改即时生效，配置保存在本机。' : '更改即时生效，偏好保存在本机。';
+  const paneTitle = creditsOpen ? '开源致谢' : managingMusic ? '音源管理' : managingFilm ? '站点管理' : '设置';
+  const paneSubtitle = creditsOpen
+    ? '感谢开源社区 · 项目来源与许可'
+    : managingMusic
+      ? '导入、切换或移除音乐音源 · 更改即时生效'
+      : managingFilm
+        ? '导入、切换、启停或移除影视站点 · 更改即时生效'
+        : '音乐与影视偏好';
+
+  const filmError = film.fatal
+    ? h('div', { className: 'ac-setting-row', role: 'alert' },
+        h('div', { className: 'ac-setting-copy' },
+          h('div', { className: 'ac-setting-label' }, '无法读取影视设置'),
+          h('p', { className: 'ac-setting-desc' }, film.fatal)),
+        h('button', { type: 'button', className: 'ac-setting-btn', onClick: film.retryLoad }, '重试'))
+    : null;
+
+  return h('div', { className: 'ac-settings-layer', 'data-settings-layer': '' },
     h('div', { className: 'ac-settings-backdrop', onClick: onBackdrop, 'aria-hidden': 'true' }),
     h('section', {
-      className: 'ac-settings-sheet',
+      className: `ac-settings-sheet${isManager ? ' is-manager' : ''}`,
       id: 'ac-settings-panel',
       ref: sheetRef,
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': 'ac-settings-title',
       'data-settings-panel': '',
+      'data-settings-surface': 'shared',
+      'data-settings-pane': pane,
       onKeyDown: onSheetKeyDown,
     },
     h('div', { className: 'ac-settings-head' },
       h('div', { className: 'ac-settings-heading' },
-        h('span', { className: 'ac-settings-mark', 'aria-hidden': 'true' }, h(Icon, { name: 'settings', size: 20 })),
+        isSubpane
+          ? h('button', {
+            ref: backRef,
+            className: 'ac-settings-close ac-settings-back',
+            type: 'button',
+            title: '返回设置',
+            'aria-label': '返回设置',
+            'data-close-settings-pane': '',
+            'data-close-credits': creditsOpen ? '' : undefined,
+            onClick: leaveSubpane,
+          }, h(Icon, { name: 'arrowLeft', size: 18 }))
+          : h('span', { className: 'ac-settings-mark', 'aria-hidden': 'true' }, h(Icon, { name: 'settings', size: 20 })),
         h('div', null,
-          h('h2', { className: 'ac-settings-title', id: 'ac-settings-title' }, '设置'),
-          h('p', { className: 'ac-settings-subtitle' }, '音影院偏好 · 更改即时生效'))),
+          h('h2', { className: 'ac-settings-title', id: 'ac-settings-title' }, paneTitle),
+          h('p', { className: 'ac-settings-subtitle' }, paneSubtitle))),
       h('button', {
         ref: closeRef,
         className: 'ac-settings-close',
@@ -555,13 +751,22 @@ function SettingsPanel({
         'aria-label': '关闭设置',
         onClick: onClose,
       }, h(Icon, { name: 'close', size: 18 }))),
-    h('div', { className: 'ac-settings-body' },
-      section('播放', qualityRow),
-      section('工作区', returnRow),
-      section('音源', sourceBlock)),
+    h('div', { className: `ac-settings-body${creditsOpen ? ' ac-credits-view' : ''}${isManager ? ' ac-manager-view' : ''}` },
+      creditsOpen
+        ? h(Controls.OpenSourceCredits, { Icon })
+        : managingMusic
+          ? h(SourceManager, { player, rpc })
+          : managingFilm
+            ? h(React.Fragment, null, film.manager, filmError)
+            : h(React.Fragment, null,
+              section('音乐', h(React.Fragment, null, qualityRow, musicSourceBlock)),
+              section('影视', h(React.Fragment, null,
+                hasEnabledSite && filmScopeRow, hasEnabledSite && filmSiteRow, filmSourceBlock, filmError,
+                film.error ? h('div', { className: 'ac-manager-notice is-error', role: 'alert' }, film.error) : null)),
+              section('工作区', returnRow))),
     h('div', { className: 'ac-settings-foot' },
-      h('span', null, '更改即时生效，偏好保存在本机。'),
-      h('span', { className: 'ac-settings-version' }, `音影院 ${versionLabel}`))));
+      h('span', { className: 'ac-settings-foot-note' }, footerNote),
+      footerRight)));
 }
 
 function MusicShell({ player, rpc, onOpenFilm, settingsOpen, onOpenSettings }) {
@@ -569,18 +774,19 @@ function MusicShell({ player, rpc, onOpenFilm, settingsOpen, onOpenSettings }) {
   const snapshot = state.snapshot;
   const active = snapshot?.sources.find((item) => item.id === snapshot.activeSourceId);
   const providers = active?.providers ?? [];
+  const view = state.view === 'sources' ? 'search' : state.view;
   const viewRef = React.useRef(null);
-  React.useEffect(() => { if (viewRef.current) viewRef.current.scrollTop = 0; }, [state.view]);
+  React.useEffect(() => { if (viewRef.current) viewRef.current.scrollTop = 0; }, [view]);
   let viewNode;
-  if (state.view === 'favorites') viewNode = h(FavoritesView, { player });
-  else if (state.view === 'history') viewNode = h(HistoryView, { player });
-  else if (snapshot && !snapshot.sources.length) viewNode = h(MusicImport, { player });
-  else if (state.view === 'sources' || (snapshot && !active)) viewNode = h(SourcesView, { player });
+  if (view === 'favorites') viewNode = h(FavoritesView, { player });
+  else if (view === 'history') viewNode = h(HistoryView, { player });
+  // 没有音源时，导入引导是搜索页的空态；打开设置后收起，避免管理面板背后残留另一份导入表单。
+  else if (snapshot && !snapshot.sources.length) viewNode = settingsOpen ? null : h(MusicImport, { player });
   else viewNode = h(SearchView, { player, rpc });
   return h(React.Fragment, null,
-    h('section', { className: 'ac-main' },
+    h('section', { className: 'ac-main', hidden: state.lyricsOpen },
       h(Controls.Toolbar, {
-        Icon, view: state.view, onView: player.setView, onSwitch: onOpenFilm, settingsOpen, onOpenSettings,
+        Icon, view, onView: player.setView, onSwitch: onOpenFilm, settingsOpen, onOpenSettings,
         sourceName: active?.name, query: state.keyword, searching: state.searching,
         onQuery: (value, meta = {}) => {
           if (String(value ?? '').trim()) player.setView('search');
@@ -589,11 +795,11 @@ function MusicShell({ player, rpc, onOpenFilm, settingsOpen, onOpenSettings }) {
         onSearch: () => { player.setView('search'); player.search(); },
         scopes: providers, scope: state.provider, onScope: player.setProvider,
       }),
-      h('main', { className: 'ac-view', 'data-view': state.view, ref: viewRef }, viewNode),
-      h(PlayBar, { player })),
-    h(LyricsOverlay, { player }),
+      h('main', { className: 'ac-view', 'data-view': view, ref: viewRef }, viewNode),
+      !state.lyricsOpen && h(PlayBar, { player })),
+    state.lyricsOpen && h(LyricsOverlay, { player }),
     h(QueuePanel, { player }),
-    h(ImportModal, { player }),
+    !settingsOpen && snapshot && snapshot.sources.length ? h(ImportModal, { player }) : null,
     h('div', { className: 'ac-toasts', role: 'status', 'aria-live': 'polite' }, state.toasts.map((item) => h('div', { key: item.id, className: `ac-toast${item.kind === 'error' ? ' is-error' : ''}` }, item.text))),
   );
 }
@@ -603,6 +809,8 @@ export function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
   usePlayerTick(player);
   const [filmOpen, setFilmOpen] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [settingsPane, setSettingsPane] = React.useState('settings');
+  const [pendingSwitch, setPendingSwitch] = React.useState(false);
   const [, refreshPrefs] = React.useReducer((n) => n + 1, 0);
   const rootRef = React.useRef(null);
   React.useEffect(() => prefs && prefs.subscribe ? prefs.subscribe(() => refreshPrefs()) : undefined, [prefs]);
@@ -612,14 +820,18 @@ export function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
       const target = event.target;
       const typing = target && (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName) || target.isContentEditable);
       if (event.key === 'Escape') {
-        if (settingsOpen) setSettingsOpen(false);
+        if (settingsOpen) {
+          // 在音源/站点/致谢子页按 Esc 先返回设置主菜单，再按一次才关闭。
+          if (settingsPane !== 'settings') setSettingsPane('settings');
+          else closeSettings();
+        }
         else if (filmOpen) return;
         else if (player.state.importOpen && !player.state.importBusy) player.openImport(false);
         else if (player.state.queueOpen) player.toggleQueue(false);
         else if (player.state.lyricsOpen) player.toggleLyrics(false);
         return;
       }
-      if (filmOpen || settingsOpen) return;
+      if (filmOpen || settingsOpen || pendingSwitch) return;
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.code === 'Space' && (target === document.body || (rootRef.current && rootRef.current.contains(target)))) {
         event.preventDefault();
@@ -628,30 +840,56 @@ export function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [player, filmOpen, settingsOpen]);
+  }, [player, filmOpen, settingsOpen, settingsPane, pendingSwitch]);
   const floatingReturnEnabled = prefs ? prefs.enabled : true;
   const onFloatingReturnChange = prefs && prefs.setEnabled ? (value) => prefs.setEnabled(value) : undefined;
-  const openSettings = () => setSettingsOpen(true);
-  const closeSettings = () => setSettingsOpen(false);
-  const backToMusicFromSettings = () => { setSettingsOpen(false); setFilmOpen(false); };
-  const manageSourcesFromSettings = () => { backToMusicFromSettings(); player.setView('sources'); };
-  const importSourceFromSettings = () => { backToMusicFromSettings(); player.openImport(true); };
-  const film = filmOpen && typeof FilmUI !== 'undefined' && FilmUI && typeof FilmUI.FilmApp === 'function'
-    ? h(FilmUI.FilmApp, {
-      rpc, Hls, version, onMusic: () => setFilmOpen(false),
-      settingsOpen, onOpenSettings: openSettings,
-    })
-    : null;
+  const openSettings = (target = 'settings') => {
+    let next = typeof target === 'string' ? target : 'settings';
+    if (!['settings', 'credits', 'sources', 'sites'].includes(next)) next = 'settings';
+    // 打开设置时收起搜索页上直接展开的导入表单，避免遮罩后残留另一份导入界面。
+    if (player.state.importOpen && !player.state.importBusy) player.openImport(false);
+    setSettingsPane(next);
+    setSettingsOpen(true);
+  };
+  const closeSettings = () => {
+    setSettingsOpen(false);
+    setSettingsPane('settings');
+    if (player.state.importOpen && !player.state.importBusy) player.openImport(false);
+  };
+  // 有歌曲正在播放时切换影视：先确认，确认后再暂停音乐并挂载影视。
+  const musicPlayingNow = () => {
+    const audio = player && player.audio;
+    if (audio && typeof audio.paused === 'boolean') return !audio.paused && !audio.ended && !!audio.src;
+    return !!player && !!player.state && player.state.status === 'playing';
+  };
+  const requestOpenFilm = () => {
+    if (musicPlayingNow()) { setPendingSwitch(true); return; }
+    setFilmOpen(true);
+  };
+  const confirmSwitchToFilm = () => { setPendingSwitch(false); setFilmOpen(true); };
+  const cancelSwitch = () => setPendingSwitch(false);
+  const switchingTrack = pendingSwitch && player && typeof player.currentTrack === 'function' ? player.currentTrack() : null;
+  const switchingTitle = switchingTrack && switchingTrack.title ? switchingTrack.title : '';
+  const switchToFilmMessage = switchingTitle
+    ? `歌曲《${switchingTitle}》正在播放，切换到影视后将暂停播放，是否切换？`
+    : '有歌曲正在播放，切换到影视后将暂停播放，是否切换？';
+  const renderSettings = (film) => h(SettingsPanel, {
+    onClose: closeSettings, player, rpc, version, floatingReturnEnabled, onFloatingReturnChange,
+    pane: settingsPane, onPaneChange: setSettingsPane, film,
+  });
   return h('div', { className: 'ac-root', ref: rootRef, 'data-version': version || 'dev', 'data-surface': filmOpen ? 'film' : 'music' },
     h('div', { className: 'ac-shell', tabIndex: -1, hidden: filmOpen }, h(MusicShell, {
-      player, rpc, onOpenFilm: () => setFilmOpen(true),
+      player, rpc, onOpenFilm: requestOpenFilm,
       settingsOpen, onOpenSettings: openSettings,
     })),
-    h('div', { className: 'ac-film-host', hidden: !filmOpen }, film),
-    h(SettingsPanel, {
-      open: settingsOpen, onClose: closeSettings, player, version,
-      floatingReturnEnabled, onFloatingReturnChange,
-      onManageSources: manageSourcesFromSettings, onImportSource: importSourceFromSettings,
+    filmOpen || settingsOpen ? h(FilmUI.FilmApp, {
+      rpc, Hls, version, filmOpen, settingsOpen, settingsPane, renderSettings,
+      onOpenSettings: openSettings, onMusic: () => { closeSettings(); setFilmOpen(false); },
+    }) : null,
+    h(Controls.ConfirmDialog, {
+      open: pendingSwitch, title: '音乐正在播放', message: switchToFilmMessage,
+      confirmText: '切换', cancelText: '取消',
+      onConfirm: confirmSwitchToFilm, onCancel: cancelSwitch,
     }),
   );
 }

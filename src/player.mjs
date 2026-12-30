@@ -138,7 +138,7 @@ export function createPlayer({ rpc, audio, storage = null }) {
     try {
       const snapshot = await rpc.state();
       applySnapshot(snapshot);
-      if (!snapshot.sources.some((item) => item.id === snapshot.activeSourceId)) state.view = 'sources';
+      if (!snapshot.sources.some((item) => item.id === snapshot.activeSourceId)) state.view = 'search';
       state.volume = snapshot.settings.volume ?? state.volume;
       state.mode = snapshot.settings.playMode ?? state.mode;
       audio.volume = state.volume;
@@ -501,7 +501,7 @@ export function createPlayer({ rpc, audio, storage = null }) {
       state.importBusy = false;
       state.importOpen = false;
       state.provider = '';
-      state.view = 'sources';
+      if (state.view === 'sources') state.view = 'search';
       applySnapshot(next);
       toast('音源已导入并生效');
       return true;
@@ -530,7 +530,7 @@ export function createPlayer({ rpc, audio, storage = null }) {
       const active = next.sources.find((item) => item.id === next.activeSourceId);
       if (!active) {
         state.provider = '';
-        state.view = 'sources';
+        state.view = 'search';
         state.result = [];
         state.resultPage = 0;
         state.resultHasMore = false;
@@ -603,7 +603,9 @@ export function createPlayer({ rpc, audio, storage = null }) {
     if (!state.queue.length) {
       resolveSeq += 1; mediaRequest = null;
       audio.pause(); audio.removeAttribute?.('src'); if (audio.load) audio.load();
-      state.queueIndex = -1; state.status = 'idle'; state.position = 0; state.duration = 0; resetLyrics();
+      state.queueIndex = -1; state.status = 'idle'; state.position = 0; state.duration = 0;
+      state.lyricsOpen = false;
+      resetLyrics();
     } else if (index < state.queueIndex) state.queueIndex -= 1;
     else if (removingCurrent) { state.queueIndex = Math.min(index, state.queue.length - 1); persist(); emit(); playAt(state.queueIndex); return; }
     persist(); emit();

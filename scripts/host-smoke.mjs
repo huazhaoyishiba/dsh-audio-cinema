@@ -11,6 +11,10 @@ const runtime = process.env.DSH_RUNTIME || 'D:/harness/resources/app/dsh';
 const runtimeManifest = JSON.parse(await readFile(join(runtime, 'package.json'), 'utf8'));
 assert.ok(['@deepseek-ai/dsh', '@deepseek-ai/dsh-desktop-runtime'].includes(runtimeManifest.name), 'DSH_RUNTIME 必须指向 Harness CLI 或桌面运行时包');
 const requireRuntime = createRequire(resolve(runtime, 'package.json'));
+// 桌面 profile 可保留旧版 peer 依赖；测试时让宿主和插件分别按实际路径解析。
+const requirePeers = process.env.DSH_PROFILE_DEPS
+  ? createRequire(resolve(process.env.DSH_PROFILE_DEPS, 'package.json'))
+  : requireRuntime;
 const loadRuntime = (name) => import(pathToFileURL(requireRuntime.resolve(name)).href);
 const [{ Context }, registry, gateway, storage, jsonStorage, domains] = await Promise.all([
   loadRuntime('@deepseek-ai/cordis'),
@@ -31,7 +35,7 @@ await mkdir(fixture, { recursive: true });
 await cp(join(projectRoot, 'src'), join(fixture, 'src'), { recursive: true });
 await writeFile(join(fixture, 'package.json'), JSON.stringify(manifest, null, 2));
 for (const dependency of Object.keys(manifest.peerDependencies)) {
-  const target = dirname(requireRuntime.resolve(`${dependency}/package.json`));
+  const target = dirname(requirePeers.resolve(`${dependency}/package.json`));
   const destination = join(fixture, 'node_modules', dependency);
   await mkdir(dirname(destination), { recursive: true });
   await symlink(target, destination, process.platform === 'win32' ? 'junction' : 'dir');
