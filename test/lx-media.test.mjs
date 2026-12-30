@@ -76,7 +76,7 @@ test('引擎：LX 历史曲目实时补封面与歌词，缺失图片可单独�
   const library = { id: 'kw:321', title: '青丝', artist: '时光胶囊', provider: 'kw', sourceId: 'lx-test', cover: '', raw: { songmid: '321' }, duration: 269 };
   const store = { value: {
     schemaVersion: 1,
-    sources: [{ config: { id: 'lx-test', name: '测试 LX', kind: 'lx', providers: [{ id: 'kw', name: '酷我' }], qualitys: ['128k'] }, origin: { type: 'script' } }],
+        sources: [{ config: { id: 'lx-test', name: '测试 LX', kind: 'lx', providers: [{ id: 'kw', name: '蜗牛音乐' }], qualitys: ['128k'] }, origin: { type: 'script' } }],
     activeSourceId: 'lx-test',
     settings: { quality: '128k', volume: 0.8, playMode: 'list' },
     favorites: [library],

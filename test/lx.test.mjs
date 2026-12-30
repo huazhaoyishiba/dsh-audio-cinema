@@ -192,7 +192,7 @@ test('引擎：导入落雪脚本 → 弹出可搜索音源 → 搜索酷我 →
   assert.ok(source, '导入后应出现 lx 音源');
   assert.equal(source.name, '测试落雪源');
   assert.equal(source.kind, 'lx');
-  assert.deepEqual(source.providers, [{ id: 'kw', name: '酷我音乐' }, { id: 'tx', name: 'QQ音乐' }]);
+  assert.deepEqual(source.providers, [{ id: 'kw', name: '蜗牛音乐' }, { id: 'tx', name: '秋叶音乐' }]);
   assert.deepEqual(source.qualitys, ['128k', '320k', 'flac', 'flac24bit']);
   assert.equal(source.author, '音影院');
   assert.equal(source.homepage, 'https://example.com/lx');
@@ -403,4 +403,48 @@ test('searchLx：五个平台的请求与解析（模拟上游响应）', async 
 
   await assert.rejects(() => searchLx('bad', { keyword: 'x', fetchImpl }), /不支持的音乐平台/);
   await assert.rejects(() => searchLx('kw', { keyword: '  ', fetchImpl }), /请输入搜索关键词/);
+});
+
+test('引擎：旧版官方平台名在加载时迁移为展示别名，自定义音源不受影响', async (t) => {
+  const legacy = {
+    schemaVersion: 1,
+    sources: [
+      {
+        config: {
+          id: 'lx-legacy', name: '旧 LX', kind: 'lx',
+          providers: [{ id: 'kw', name: '酷我音乐' }, { id: 'kg', name: '酷狗音乐' }, { id: 'tx', name: 'QQ音乐' }, { id: 'wy', name: '网易云音乐' }, { id: 'mg', name: '咪咕音乐' }],
+          qualitys: ['128k'],
+        },
+        origin: { type: 'script' },
+      },
+      {
+        config: {
+          id: 'custom-one', name: '自定义音源', kind: 'config',
+          providers: [{ id: 'kw', name: '我的酷我' }],
+          qualitys: ['128k'],
+        },
+        origin: { type: 'config' },
+      },
+    ],
+    activeSourceId: 'custom-one',
+    settings: { quality: '128k', volume: 0.8, playMode: 'list' },
+    favorites: [],
+    history: [],
+  };
+  const store = { value: legacy };
+  const engine = createCinema({
+    load: () => store.value,
+    save: (next) => { store.value = next; },
+    fetchImpl: async () => { throw new Error('迁移不应发起网络请求'); },
+    timeoutMs: 3000,
+  });
+  t.after(() => engine.dispose());
+  const snap = await engine.state();
+  const migrated = ['蜗牛音乐', '枸杞音乐', '秋叶音乐', '云朵音乐', '蜜糖音乐'];
+  assert.deepEqual(snap.sources.find((s) => s.id === 'lx-legacy').providers.map((p) => p.name), migrated);
+  assert.deepEqual(snap.sources.find((s) => s.id === 'lx-legacy').providers.map((p) => p.id), ['kw', 'kg', 'tx', 'wy', 'mg']);
+  assert.equal(snap.sources.find((s) => s.id === 'custom-one').providers[0].name, '我的酷我');
+  await engine.dispatch({ type: 'settings.update', settings: { volume: 0.5 } });
+  assert.deepEqual(store.value.sources[0].config.providers.map((p) => p.name), migrated);
+  assert.equal(store.value.sources[1].config.providers[0].name, '我的酷我');
 });

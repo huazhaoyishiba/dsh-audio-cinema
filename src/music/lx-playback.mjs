@@ -5,6 +5,7 @@ import { UpstreamError } from '../upstream.mjs';
 import { LX_PROVIDER_NAMES } from './lx-runtime.mjs';
 import { searchLx, lxItemToTrack } from './lx-sdk.mjs';
 import { resolveKuwoAudio } from './kuwo-fallback.mjs';
+import { resolveMiguAudio } from './migu-fallback.mjs';
 
 export function pickQuality(requested, available) {
   const wanted = QUALITYS.indexOf(requested);
@@ -46,12 +47,14 @@ export function matchScore(original, candidate) {
 const keyOf = (config, track, quality) => JSON.stringify([config.id, track.provider, track.id, quality]);
 const limited = err => err.status === 429 || /too many requests|请求过于频繁|请求频繁|限流|HTTP 429/i.test(err.message);
 
-export function createLxPlayback({ manager, fetchImpl, timeoutMs, now, streamTtlMs, kwFallback = undefined }) {
+export function createLxPlayback({ manager, fetchImpl, timeoutMs, now, streamTtlMs, kwFallback = undefined, mgFallback = undefined }) {
   const cache = new Map();
   const pending = new Map();
   const ttl = Math.min(streamTtlMs, 6 * 3600_000);
   // 酷我脚本用 HEAD 校验，部分完整音轨（car-lv）HEAD 返回 416 会被误判失败；真实网络下由兜底直接用 nmobi/anti + Range GET 取完整流。
   const kuwoFallback = kwFallback === undefined ? (fetchImpl === globalThis.fetch ? resolveKuwoAudio : null) : kwFallback;
+  // 外部落雪脚本的咪咕线路依赖第三方解析服务，可能整条失效；真实网络下由官方试听接口兜底。
+  const miguFallback = mgFallback === undefined ? (fetchImpl === globalThis.fetch ? resolveMiguAudio : null) : mgFallback;
 
   function invalidate(entry) {
     if (!entry) return;
@@ -122,9 +125,10 @@ export function createLxPlayback({ manager, fetchImpl, timeoutMs, now, streamTtl
           }
           return { entry, cached: false };
         } catch (err) {
-          if (candidate.provider === 'kw' && typeof kuwoFallback === 'function') {
+          const fallbackFor = candidate.provider === 'kw' ? kuwoFallback : candidate.provider === 'mg' ? miguFallback : null;
+          if (typeof fallbackFor === 'function') {
             try {
-              const resolved = await kuwoFallback({
+              const resolved = await fallbackFor({
                 fetchImpl, raw: candidate.raw, duration: candidate.duration, timeoutMs: Math.min(8000, Math.max(1000, remaining)),
               });
               const url = typeof resolved === 'string' ? resolved :

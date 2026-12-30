@@ -158,9 +158,9 @@ export function decodeKwLyric(input, encrypted = false) {
   let lrc;
   if (buf.subarray(0, 10).toString('utf8').toLowerCase() === 'tp=content') {
     const offset = buf.indexOf('\r\n\r\n');
-    if (offset < 0) throw new Error('酷我歌词响应格式无效');
+    if (offset < 0) throw new Error('蜗牛音乐歌词响应格式无效');
     try { lrc = inflateSync(buf.subarray(offset + 4)).toString('utf8'); }
-    catch { throw new Error('酷我歌词解压失败'); }
+    catch { throw new Error('蜗牛音乐歌词解压失败'); }
   } else {
     lrc = buf.toString('utf8');
   }
@@ -188,11 +188,11 @@ function formatKgTime(ms) {
 /** 解码酷狗 KRC（base64 → 去 4 字节头 → XOR → zlib）并转换为标准 LRC 文本。 */
 export function decodeKgLyric(content) {
   const raw = Buffer.from(String(content ?? ''), 'base64').subarray(4);
-  if (raw.length === 0) throw new Error('酷狗歌词内容为空');
+  if (raw.length === 0) throw new Error('枸杞音乐歌词内容为空');
   for (let i = 0; i < raw.length; i += 1) raw[i] ^= KG_XOR_KEY[i % KG_XOR_KEY.length];
   let text;
   try { text = inflateSync(raw).toString('utf8'); }
-  catch { throw new Error('酷狗歌词解压失败'); }
+  catch { throw new Error('枸杞音乐歌词解压失败'); }
   text = cleanText(text).replace(/^.*\[id:\$\w+\]\n?/, '');
   const language = text.match(/\[language:([\w=\\/+]+)\]/);
   if (language) text = text.replace(/\[language:[\w=\\/+]+\]\n?/, '');
@@ -220,14 +220,14 @@ export function decodeKgLrc(content) {
 
 async function fetchKwLyric(raw, options) {
   const id = String(raw.songmid ?? raw.rid ?? raw.id ?? '').replace(/^MUSIC_/i, '');
-  if (!id) throw new Error('缺少酷我歌曲 ID');
+  if (!id) throw new Error('缺少蜗牛音乐歌曲 ID');
   const url = `http://mlyric.kuwo.cn/mobi.s?f=web&type=lyric&lrcx=0&rid=${encodeURIComponent(id)}&encode=utf8`;
   const bytes = await requestBytes(url, {
     ...options,
     headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36', Referer: 'https://www.kuwo.cn/' },
   });
   const lyric = decodeKwLyric(bytes, false);
-  if (!hasTimeTag(lyric)) throw new Error('酷我暂未返回带时间轴的歌词');
+  if (!hasTimeTag(lyric)) throw new Error('蜗牛音乐暂未返回带时间轴的歌词');
   return lyric.slice(0, MAX_LYRIC_LENGTH);
 }
 
@@ -249,9 +249,9 @@ function kgHeaders() {
 
 async function fetchKgLyric(raw, options) {
   const hash = String(raw.hash ?? raw.FileHash ?? raw._types?.['128k']?.hash ?? '').trim();
-  if (!hash) throw new Error('缺少酷狗歌曲 hash');
+  if (!hash) throw new Error('缺少枸杞音乐歌曲 hash');
   const name = String(raw.name ?? raw.title ?? '').replace(/\s*\.(mp3|flac|ape|wav)$/i, '').trim();
-  if (!name) throw new Error('缺少酷狗歌曲名');
+  if (!name) throw new Error('缺少枸杞音乐歌曲名');
   const time = kgDurationMs(raw);
   const headers = kgHeaders();
   const keywords = [...new Set([name, `${name} ${String(raw.singer ?? raw.artist ?? '').trim()}`.trim()].filter(Boolean))];
@@ -262,38 +262,38 @@ async function fetchKgLyric(raw, options) {
     const list = Array.isArray(found?.candidates) ? found.candidates : [];
     if (list.length > 0) { candidate = list[0]; break; }
   }
-  if (!candidate || !candidate.id || !candidate.accesskey) throw new Error('酷狗暂未找到匹配歌词');
+  if (!candidate || !candidate.id || !candidate.accesskey) throw new Error('枸杞音乐暂未找到匹配歌词');
   const fmt = Number(candidate.krctype) === 1 && Number(candidate.contenttype) !== 1 ? 'krc' : 'lrc';
   const downloadUrl = `https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(candidate.id)}&accesskey=${encodeURIComponent(candidate.accesskey)}&fmt=${fmt}&charset=utf8`;
   const body = await requestJson(downloadUrl, { ...options, headers });
-  if (body?.status !== undefined && Number(body.status) !== 200) throw new Error('酷狗歌词下载失败');
+  if (body?.status !== undefined && Number(body.status) !== 200) throw new Error('枸杞音乐歌词下载失败');
   const actualFmt = String(body?.fmt ?? fmt).toLowerCase();
   let lyric;
   if (actualFmt === 'krc') lyric = decodeKgLyric(body.content);
   else if (actualFmt === 'lrc') lyric = decodeKgLrc(body.content);
-  else throw new Error(`不支持的酷狗歌词格式：${actualFmt}`);
+  else throw new Error(`不支持的枸杞音乐歌词格式：${actualFmt}`);
   // LRC 的纯文本响应有时不经过 base64；做一次兜底。
   if (!hasTimeTag(lyric) && actualFmt === 'lrc' && /\[\d{1,3}:\d{2}/.test(String(body.content ?? ''))) lyric = cleanText(String(body.content));
-  if (!hasTimeTag(lyric)) throw new Error('酷狗暂未返回带时间轴的歌词');
+  if (!hasTimeTag(lyric)) throw new Error('枸杞音乐暂未返回带时间轴的歌词');
   return lyric.slice(0, MAX_LYRIC_LENGTH);
 }
 
 async function fetchTxLyric(raw, options) {
   const songmid = String(raw.songmid ?? raw.mid ?? '').trim();
-  if (!songmid) throw new Error('缺少 QQ 音乐歌曲 mid');
+  if (!songmid) throw new Error('缺少秋叶音乐歌曲 mid');
   const url = `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${encodeURIComponent(songmid)}&format=json&nobase64=1&g_tk=5381&loginUin=0&hostUin=0&inCharset=utf8&outCharset=utf-8&platform=yqq`;
   const body = await requestJson(url, {
     ...options,
     headers: { 'User-Agent': TX_UA, Referer: 'https://y.qq.com/portal/player.html' },
   });
-  if ((body?.code !== undefined && Number(body.code) !== 0) || (body?.retcode !== undefined && Number(body.retcode) !== 0)) throw new Error('QQ 音乐歌词接口返回错误');
+  if ((body?.code !== undefined && Number(body.code) !== 0) || (body?.retcode !== undefined && Number(body.retcode) !== 0)) throw new Error('秋叶音乐歌词接口返回错误');
   let text = decodeEntities(String(body?.lyric ?? ''));
   if (text && !hasTimeTag(text)) {
     const decoded = decodeEntities(Buffer.from(text.trim(), 'base64').toString('utf8'));
     if (hasTimeTag(decoded)) text = decoded;
   }
   text = cleanText(text);
-  if (!hasTimeTag(text)) throw new Error('QQ 音乐暂未找到带时间轴的歌词');
+  if (!hasTimeTag(text)) throw new Error('秋叶音乐暂未找到带时间轴的歌词');
   return text.slice(0, MAX_LYRIC_LENGTH);
 }
 
@@ -312,7 +312,7 @@ function normalizeWyLyric(text) {
 
 async function fetchWyLyric(raw, options) {
   const id = raw.songmid ?? raw.id;
-  if (!id) throw new Error('缺少网易云歌曲 ID');
+  if (!id) throw new Error('缺少云朵音乐歌曲 ID');
   const apiPath = '/api/song/lyric/v1';
   const data = { id, cp: false, tv: 0, lv: 0, rv: 0, kv: 0, yv: 0, ytv: 0, yrv: 0 };
   const params = eapiParams(apiPath, data);
@@ -327,15 +327,15 @@ async function fetchWyLyric(raw, options) {
     },
     body: new URLSearchParams({ params }).toString(),
   });
-  if (Number(body?.code) !== 200 || !body?.lrc?.lyric) throw new Error('网易云暂未返回歌词');
+  if (Number(body?.code) !== 200 || !body?.lrc?.lyric) throw new Error('云朵音乐暂未返回歌词');
   const lyric = normalizeWyLyric(body.lrc.lyric);
-  if (!hasTimeTag(lyric)) throw new Error('网易云暂未返回带时间轴的歌词');
+  if (!hasTimeTag(lyric)) throw new Error('云朵音乐暂未返回带时间轴的歌词');
   return lyric.slice(0, MAX_LYRIC_LENGTH);
 }
 
 async function fetchMgLyric(raw, options) {
   const url = normalizeImageUrl(raw.lrcUrl || raw.lrc_url);
-  if (!url) throw new Error('咪咕暂未提供可用歌词地址');
+  if (!url) throw new Error('蜜糖音乐暂未提供可用歌词地址');
   const text = await requestText(url, {
     ...options,
     headers: {
@@ -345,7 +345,7 @@ async function fetchMgLyric(raw, options) {
     },
   });
   const lyric = cleanText(decodeEntities(text));
-  if (!hasTimeTag(lyric)) throw new Error('咪咕暂未返回带时间轴的歌词');
+  if (!hasTimeTag(lyric)) throw new Error('蜜糖音乐暂未返回带时间轴的歌词');
   return lyric.slice(0, MAX_LYRIC_LENGTH);
 }
 

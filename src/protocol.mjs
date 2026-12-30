@@ -150,6 +150,26 @@ export function parseSearchResult(value) {
   };
 }
 
+function playlistId(value) {
+  if (typeof value !== 'string' || !/^[1-9]\d{0,19}$/.test(value)) throw new TypeError('歌单或分类编号无效');
+  return value;
+}
+
+export function parsePlaylistInput(value) {
+  object(value, '歌单参数');
+  return { id: playlistId(value.id), page: int(value.page, '页码', 1, 1000, 1) };
+}
+
+function parsePlaylistList(value) {
+  if (!Array.isArray(value) || value.length > 100) throw new TypeError('歌单列表无效');
+  return value.map((item) => ({
+    id: playlistId(item.id), name: text(item.name, '歌单名称', 1, 200),
+    creator: optionalText(item.creator, '创建者', 100), cover: filmLink(item.cover, '歌单封面'),
+    total: int(item.total, '歌曲数', 0, Number.MAX_SAFE_INTEGER, 0),
+    plays: int(item.plays, '播放量', 0, Number.MAX_SAFE_INTEGER, 0),
+  }));
+}
+
 export function parseRecommendInput(value) {
   if (value === undefined || value === null) return {};
   object(value, '推荐参数');
@@ -440,6 +460,8 @@ const METHODS = [
   { method: 'state', parameters: [], result: ['state:result', parseSnapshot] },
   { method: 'action', parameters: [['input', parseAction]], result: ['action:result', parseSnapshot] },
   { method: 'search', parameters: [['input', parseSearchInput]], result: ['search:result', parseSearchResult] },
+  { method: 'playlists', parameters: [['input', parsePlaylistInput]], result: ['playlists:result', parsePlaylistList] },
+  { method: 'playlistTracks', parameters: [['input', parsePlaylistInput]], result: ['playlistTracks:result', parseSearchResult] },
   { method: 'recommend', parameters: [['input', parseRecommendInput]], result: ['recommend:result', parseRecommendResult] },
   { method: 'resolve', parameters: [['input', parseResolveInput]], result: ['resolve:result', parseResolveResult] },
   { method: 'lyric', parameters: [['input', parseLyricInput]], result: ['lyric:result', parseLyricResult] },

@@ -390,7 +390,7 @@ test('换源成功后保留原始队列与历史，连续失败只显示最近�
   t.after(player.bind());
   await player.init();
   player.state.queue = [trackA, trackB];
-  rpc.resolve = async () => { throw new Error('酷我音乐 HTTP 404'); };
+  rpc.resolve = async () => { throw new Error('蜗牛音乐 HTTP 404'); };
   await player.playAt(0);
   await player.playAt(1);
   assert.equal(player.state.toasts.length, 1);

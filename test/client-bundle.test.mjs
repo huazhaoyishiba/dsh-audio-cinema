@@ -85,18 +85,29 @@ test('音源与站点管理卡片不再显示底部版本号，设置主面板�
   assert.match(ui, /音影院 \$\{versionLabel\}/);
 });
 
-test('热门推荐随搜索平台切换：每个平台各自请求推荐，切平台时重建面板并带上 provider', () => {
+test('音乐首页按分类查歌单，进入详情后才加载歌曲', () => {
   const ui = readFileSync(new URL('../src/ui.mjs', import.meta.url), 'utf8');
-  assert.match(ui, /function RecommendPanel\(\{ player, rpc, activeId, provider \}\)/);
-  assert.match(ui, /if \(!provider \|\| !rpc \|\| typeof rpc\.recommend !== 'function' \|\| !activeId\)/);
-  assert.ok(!ui.includes("provider === 'kw'"));
-  assert.ok(!ui.includes("provider !== 'kw'"));
-  assert.ok(ui.includes("rpc.recommend({ provider, ...(selected ? { category: selected } : {}) })"));
-  assert.ok(ui.includes('key: `${snapshot.activeSourceId || \'none\'}:${provider}`'));
-  assert.ok(ui.includes("activeId: snapshot ? snapshot.activeSourceId : '', provider })"));
-  assert.match(ui, /\[activeId, provider, rpc, attempt, selected\]/);
-  // 外层不再用三元把推荐面板藏起来。
-  assert.ok(!ui.includes("provider === 'kw'\n        ? h(RecommendPanel"));
+  assert.doesNotMatch(ui, /RecommendPanel|rpc\.recommend|打开歌单/);
+  assert.match(ui, /rpc\.playlists\(\{ id: tag.id \}\)/);
+  assert.match(ui, /rpc\.playlistTracks\(\{ id: item.id, page \}\)/);
+  assert.match(ui, /detail && h\(PlaylistDetail/);
+});
+
+test('歌单分类筛选默认收起，点击外部或按 Esc 自动关闭', () => {
+  const ui = readFileSync(new URL('../src/ui.mjs', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/cinema.css', import.meta.url), 'utf8');
+  const menu = ui.slice(ui.indexOf('function PlaylistMenu('), ui.indexOf('function PlaylistStatus('));
+  assert.match(menu, /const \[open, setOpen\] = React\.useState\(false\);/);
+  assert.doesNotMatch(menu, /name: '默认'/);
+  assert.match(menu, /!root\.current\?\.contains\(event\.target\)[^\n]*setOpen\(false\)/);
+  assert.match(menu, /document\.addEventListener\('pointerdown', outside, true\)/);
+  assert.match(menu, /document\.removeEventListener\('pointerdown', outside, true\)/);
+  assert.match(menu, /document\.addEventListener\('click', outside, true\)/);
+  assert.match(menu, /document\.removeEventListener\('click', outside, true\)/);
+  assert.match(menu, /document\.addEventListener\('keydown', escape\)/);
+  assert.match(menu, /event\.key !== 'Escape'/);
+  assert.match(css, /\.ac-genre-popup \{[^}]*padding: 10px 17px 15px;/);
+  assert.match(css, /\.ac-genre-popup section:first-child \{ margin-top: 0; \}/);
 });
 
 test('音源与站点管理页固定标题和操作栏，仅列表区域滚动', () => {

@@ -2,6 +2,7 @@
 // 歌单详情页同样是 SSR 页面，可解析前 20 首曲目；榜单分类再走公开的 kbangserver 接口取前 20 首（song_duration 为完整时长，
 // 首页/接口给的 duration 是试听片段长度），并用 artistpicserver 补取封面。全部公开接口，不依赖需要 CSRF 的站内 API。
 import vm from 'node:vm';
+import { upstreamJson, UpstreamError } from '../upstream.mjs';
 import { fetchKwPic } from './lx-media.mjs';
 
 const HOME_URL = 'https://www.kuwo.cn/';
@@ -61,7 +62,7 @@ function toItems(musicList) {
 
 /** 解析页面里的 window.__NUXT__ 对象。 */
 function readNuxt(html) {
-  if (typeof html !== 'string' || !html.includes('window.__NUXT__')) throw new Error('酷我页面格式异常');
+  if (typeof html !== 'string' || !html.includes('window.__NUXT__')) throw new Error('蜗牛音乐页面格式异常');
   const marker = 'window.__NUXT__=';
   const start = html.indexOf(marker);
   const end = html.indexOf('</script>', start);
@@ -141,11 +142,11 @@ export function parseKuwoChart(data, limit = KUWO_CHART_LIMIT) {
 /** 从酷我歌单详情页 HTML 解析歌单信息与首屏曲目（纯函数）。 */
 export function parseKuwoPlaylist(html, idHint = '') {
   const nuxt = readNuxt(html);
-  if (!nuxt || typeof nuxt !== 'object') throw new Error('酷我歌单页面格式异常');
+  if (!nuxt || typeof nuxt !== 'object') throw new Error('蜗牛音乐歌单页面格式异常');
   const pages = Array.isArray(nuxt.data) ? nuxt.data : [];
   const page = pages.find((entry) => entry && entry.playListInfo && typeof entry.playListInfo === 'object');
   const info = page?.playListInfo;
-  if (!info) throw new Error('酷我歌单页面格式异常');
+  if (!info) throw new Error('蜗牛音乐歌单页面格式异常');
   const id = String(info.id ?? idHint ?? '').trim();
   const name = cleanText(info.name);
   const items = toItems(info.musicList);
@@ -234,4 +235,35 @@ export async function fetchKuwoPlaylist(id, { fetchImpl = globalThis.fetch, time
   const playlist = parseKuwoPlaylist(html, target);
   if (!playlist.items.length) throw new Error('歌单暂无曲目');
   return playlist;
+}
+
+/** 分类接口返回的歌单没有创建日期，保留原始编号与播放量供界面排序。 */
+export async function fetchKuwoPlaylists({ id, page }, { fetchImpl, timeoutMs }) {
+  const url = 'https://wapi.kuwo.cn/api/pc/classify/playlist/getTagPlayList?' + new URLSearchParams({ id, pn: page, rn: 80 });
+  const result = await upstreamJson(fetchImpl, url, { timeoutMs });
+  const list = result?.data?.data;
+  if (!Array.isArray(list)) throw new UpstreamError('酷我歌单列表格式异常');
+  const unique = new Map();
+  for (const entry of list) {
+    const key = String(entry?.id ?? '');
+    const name = cleanText(entry?.name).slice(0, 200);
+    if (!/^[1-9]\d{0,19}$/.test(key) || !name) continue;
+    unique.set(key, {
+      id: key, name, creator: cleanText(entry.uname).slice(0, 100), cover: httpsUrl(entry.img),
+      total: Math.max(0, Math.floor(Number(entry.total) || 0)),
+      plays: Math.max(0, Math.floor(Number(entry.listencnt) || 0)),
+    });
+  }
+  return [...unique.values()];
+}
+
+export async function fetchKuwoPlaylistPage({ id, page }, { fetchImpl, timeoutMs }) {
+  const params = new URLSearchParams({
+    op: 'getlistinfo', pid: id, pn: page - 1, rn: MAX_ITEMS, encode: 'utf8', keyset: 'pl2012',
+    identity: 'kuwo', pcmp4: 1, vipver: 'MUSIC_9.1.1.2_BCS2', newver: 1,
+  });
+  const data = await upstreamJson(fetchImpl, 'https://nplserver.kuwo.cn/pl.svc?' + params, { timeoutMs });
+  if (!Array.isArray(data?.musiclist)) throw new UpstreamError('酷我歌单曲目格式异常');
+  const items = toItems(data.musiclist);
+  return { items, hasMore: items.length > 0 && page * MAX_ITEMS < Number(data.total) };
 }

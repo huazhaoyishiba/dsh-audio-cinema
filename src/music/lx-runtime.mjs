@@ -5,12 +5,13 @@ import { createHash } from 'node:crypto';
 import { QUALITYS } from '../protocol.mjs';
 import { readLimited, UpstreamError } from '../upstream.mjs';
 
+// 平台展示名（别名）。内部 id 与上游请求地址一律保持 kw/kg/tx/wy/mg 不变，界面、提示与快照只读这里。
 export const LX_PROVIDER_NAMES = {
-  kw: '酷我音乐',
-  kg: '酷狗音乐',
-  tx: 'QQ音乐',
-  wy: '网易云音乐',
-  mg: '咪咕音乐',
+  kw: '蜗牛音乐',
+  kg: '枸杞音乐',
+  tx: '秋叶音乐',
+  wy: '云朵音乐',
+  mg: '蜜糖音乐',
 };
 const PROVIDER_ORDER = Object.keys(LX_PROVIDER_NAMES);
 const MAX_HTTP_BYTES = 30 * 1024 * 1024;

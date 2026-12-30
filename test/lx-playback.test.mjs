@@ -98,7 +98,7 @@ test('并发合并、按音质隔离、过期、主动刷新和重导入使缓�
 test('脚本吞掉错误详情时保留 HTTP 状态，全部失败不缓存，429 不再换源', async t => {
   const { state, resolve } = await setup(t);
   state.fallbackStatus = 503;
-  await assert.rejects(resolve(), /酷我音乐 HTTP 404.*酷狗音乐 HTTP 503/);
+  await assert.rejects(resolve(), /蜗牛音乐 HTTP 404.*枸杞音乐 HTTP 503/);
   state.calls.length = 0;
   state.status = 429;
   await assert.rejects(resolve(), err => err.status === 429 && /频繁/.test(err.message));
@@ -118,8 +118,8 @@ test('同一脚本并发处理两首歌曲，各自的 HTTP 状态互相隔离',
   state.fallbackStatus = 503;
   const results = await Promise.allSettled(['kw', 'kg'].map(provider =>
     engine.resolveUrl({ track: { ...track, provider } }, { allowToggleSource: false })));
-  assert.match(results[0].reason.message, /酷我音乐 HTTP 404/);
-  assert.match(results[1].reason.message, /酷狗音乐 HTTP 503/);
+  assert.match(results[0].reason.message, /蜗牛音乐 HTTP 404/);
+  assert.match(results[1].reason.message, /枸杞音乐 HTTP 503/);
 });
 
 test('已有 LX 曲目跟随当前脚本，显式指定旧脚本时仍按旧来源解析', async t => {

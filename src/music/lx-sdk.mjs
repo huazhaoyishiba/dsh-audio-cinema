@@ -101,10 +101,10 @@ async function searchKw(keyword, page, limit, ctx) {
   let result = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const text = await upstreamText(ctx.fetchImpl, url, { headers: { 'User-Agent': KW_UA }, timeoutMs: ctx.timeoutMs, maxBytes: MAX_SEARCH_BYTES, signal: ctx.signal });
-    result = parseJson(text, '酷我');
+    result = parseJson(text, '蜗牛音乐');
     if (!(String(result?.TOTAL) !== '0' && String(result?.SHOW) === '0')) break;
   }
-  if (!result) throw new UpstreamError('酷我搜索失败');
+  if (!result) throw new UpstreamError('蜗牛音乐搜索失败');
   const rawList = Array.isArray(result.abslist) ? result.abslist : [];
   const list = [];
   for (const info of rawList) {
@@ -146,11 +146,11 @@ async function searchKw(keyword, page, limit, ctx) {
 async function searchKg(keyword, page, limit, ctx) {
   const url = `http://songsearch.kugou.com/song_search_v2?platform=AndroidFilter&iscorrection=1&keyword=${encodeURIComponent(keyword)}&hifiquality=0&pagesize=${limit}&PrivilegeFilter=0&page=${page}`;
   const text = await upstreamText(ctx.fetchImpl, url, { headers: { 'User-Agent': KG_UA }, timeoutMs: ctx.timeoutMs, maxBytes: MAX_SEARCH_BYTES, signal: ctx.signal });
-  const result = parseJson(text, '酷狗');
+  const result = parseJson(text, '枸杞音乐');
   // 酷狗 v2 搜索：错误码在顶层（旧版参考里曾包一层 result，这里两种都兼容）。
   const kgError = result?.error_code ?? result?.result?.error_code;
   if (kgError === undefined || Number(kgError) !== 0) {
-    throw new UpstreamError(`酷狗搜索失败：${result?.error_msg || result?.result?.error_msg || kgError || '未知错误'}`);
+    throw new UpstreamError(`枸杞音乐搜索失败：${result?.error_msg || result?.result?.error_msg || kgError || '未知错误'}`);
   }
   const rawLists = Array.isArray(result?.data?.lists) ? result.data.lists : [];
   const list = [];
@@ -245,7 +245,7 @@ async function searchTx(keyword, page, limit, ctx) {
     let payload;
     try {
       const text = await upstreamText(ctx.fetchImpl, url, { method: 'POST', headers: txHeaders(), body: bodyText, timeoutMs: ctx.timeoutMs, maxBytes: MAX_SEARCH_BYTES, signal: ctx.signal });
-      payload = parseJson(text, 'QQ音乐');
+      payload = parseJson(text, '秋叶音乐');
     } catch (error) {
       lastError = error;
       if (ctx.signal?.aborted) break;
@@ -253,7 +253,7 @@ async function searchTx(keyword, page, limit, ctx) {
     }
     const service = payload?.['music.search.SearchCgiService'] ?? payload?.req;
     if (!service || Number(payload.code) !== 0 || Number(service.code) !== 0) {
-      lastError = new UpstreamError(`QQ音乐搜索失败：${service?.message ?? payload?.message ?? payload?.code ?? '响应异常'}`);
+      lastError = new UpstreamError(`秋叶音乐搜索失败：${service?.message ?? payload?.message ?? payload?.code ?? '响应异常'}`);
       continue;
     }
     const data = service.data ?? {};
@@ -295,7 +295,7 @@ async function searchTx(keyword, page, limit, ctx) {
     const total = parseInt(data.meta?.sum ?? data.body?.song?.total ?? list.length, 10) || 0;
     return { list, total, allPage: Math.ceil(total / limit), limit };
   }
-  throw lastError ?? new UpstreamError('QQ音乐搜索失败');
+  throw lastError ?? new UpstreamError('秋叶音乐搜索失败');
 }
 
 /** 网易云 eapi 参数加密（AES-128-ECB + 接口路径校验摘要），返回大写十六进制串。 */
@@ -320,9 +320,9 @@ async function searchWy(keyword, page, limit, ctx) {
     maxBytes: MAX_SEARCH_BYTES,
     signal: ctx.signal,
   });
-  const payload = parseJson(text, '网易云');
+  const payload = parseJson(text, '云朵音乐');
   const result = payload?.result ?? payload;
-  if (result?.code !== 200) throw new UpstreamError(`网易云搜索失败：${payload?.message ?? result?.message ?? result?.code ?? '响应异常'}`);
+  if (result?.code !== 200) throw new UpstreamError(`云朵音乐搜索失败：${payload?.message ?? result?.message ?? result?.code ?? '响应异常'}`);
   const resources = Array.isArray(result.data?.resources) ? result.data.resources : [];
   const list = [];
   for (const resource of resources) {
@@ -378,8 +378,8 @@ async function searchMg(keyword, page, limit, ctx) {
     maxBytes: MAX_SEARCH_BYTES,
     signal: ctx.signal,
   });
-  const result = parseJson(text, '咪咕');
-  if (result?.code !== '000000') throw new UpstreamError(`咪咕搜索失败：${result?.info ?? result?.code ?? '响应异常'}`);
+  const result = parseJson(text, '蜜糖音乐');
+  if (result?.code !== '000000') throw new UpstreamError(`蜜糖音乐搜索失败：${result?.info ?? result?.code ?? '响应异常'}`);
   const songData = result.songResultData ?? {};
   const groups = Array.isArray(songData.resultList) ? songData.resultList : [];
   const list = [];

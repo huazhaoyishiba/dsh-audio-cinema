@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCinema, pickQuality, trackKey } from '../src/engine.mjs';
-import { STREAM_PREFIX } from '../src/protocol.mjs';
+import { STREAM_PREFIX, INVOCATIONS } from '../src/protocol.mjs';
 
 const demoSource = {
   format: 'audiocinema-source',
@@ -494,4 +494,38 @@ test('引擎：音频主链路连接被重置时改走直连兜底并透传 Rang
   const failed = await engine2.proxy(resolved2.url.slice(STREAM_PREFIX.length), {});
   assert.equal(failed.status, 502);
   assert.match(failed.body, /音频上游连接失败/);
+});
+
+test('分类歌单与曲目分页通过 RPC 校验，歌单详情使用当前 LX 音源', async () => {
+  const state = {
+    schemaVersion: 1, activeSourceId: 'lx-test',
+    sources: [{ config: { id: 'lx-test', name: '测试', kind: 'lx', providers: [{ id: 'kw', name: 'kw' }], qualitys: ['128k'] } }],
+    favorites: [], history: [], settings: {},
+  };
+  const fetchImpl = async (url) => {
+    const { hostname, searchParams } = new URL(url);
+    if (hostname === 'wapi.kuwo.cn') {
+      assert.equal(searchParams.get('id'), '366');
+      const entry = { id: '123', name: '跑步歌单', uname: '用户', total: '61', listencnt: '456' };
+      return Response.json({ data: { data: [entry, entry, null] } });
+    }
+    assert.equal(hostname, 'nplserver.kuwo.cn');
+    assert.equal(searchParams.get('pid'), '123');
+    assert.equal(searchParams.get('pn'), '1');
+    return Response.json({ total: 61, musiclist: [{ id: '987', name: '测试歌曲', artist: '歌手', duration: '205' }] });
+  };
+  const engine = createCinema({ load: () => state, save: async () => {}, fetchImpl });
+  const call = async (method, input) => {
+    const rpc = INVOCATIONS.find((entry) => entry.method === method);
+    return rpc.result.schema.parse(await engine[method](rpc.parameters[0].codec.schema.parse(input)));
+  };
+  const lists = await call('playlists', { id: '366' });
+  assert.deepEqual(lists, [{ id: '123', name: '跑步歌单', creator: '用户', total: 61, plays: 456, cover: '' }]);
+  const page = await call('playlistTracks', { id: lists[0].id, page: 2 });
+  assert.equal(page.tracks[0].id, 'kw:987');
+  assert.equal(page.tracks[0].sourceId, 'lx-test');
+  assert.equal(page.tracks[0].duration, 205);
+  assert.equal(page.hasMore, true);
+  await assert.rejects(engine.playlists({ id: '1&pn=3' }), /编号无效/);
+  await assert.rejects(engine.playlistTracks({ id: '123', page: 0 }), /页码无效/);
 });

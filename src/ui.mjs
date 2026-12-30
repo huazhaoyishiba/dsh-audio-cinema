@@ -5,6 +5,9 @@
 const h = React.createElement;
 
 const ICONS = {
+  list: '<path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/>',
+  headphones: '<path d="M3 15v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   heart: '<path d="M12 20s-7-4.35-7-9.5A4 4 0 0 1 12 7a4 4 0 0 1 7 3.5C19 15.65 12 20 12 20z"/>',
   heartFilled: '<path fill="currentColor" stroke="none" d="M12 20s-7-4.35-7-9.5A4 4 0 0 1 12 7a4 4 0 0 1 7 3.5C19 15.65 12 20 12 20z"/>',
@@ -110,70 +113,151 @@ function ListColumns() {
     ['#', '歌曲', '歌手', '专辑', '时长', '收藏'].map((name) => h('span', { key: name }, name)));
 }
 
-/** 音乐首页的热门推荐：数据来自宿主 recommend，按当前搜索平台返回该平台自己的榜单/歌单（酷我精选歌单+榜单、酷狗榜单、QQ音乐巅峰榜、网易云音乐榜单），可切换分类，点击卡片即可播放；加载失败时显示原因并可重试。切换平台时由外层 key 重建本组件，已选分类随之重置。 */
-function RecommendPanel({ player, rpc, activeId, provider }) {
-  const [rec, setRec] = React.useState({ loading: true, tracks: [], categories: [], category: '', error: '' });
-  const [attempt, setAttempt] = React.useState(0);
-  const [selected, setSelected] = React.useState('');
+// 酷我公开分类编号。热门标签复用下方分类，避免用标签文案搜索单曲。
+const PLAYLIST_GROUPS = [
+  ['热门标签', '运动:366 情歌:2200 经典:1265 网络:621 短视频:2189 KTV:361 DJ:168 睡眠:354 轻音乐:173 古风:127 伤感:146 广场舞:334'],
+  ['主题', '短视频:2189 经典:1265 情歌:2200 BGM:2199 演唱会:2212 游戏:1877 怀旧:155 合唱:2201 网络:621 儿童:171 ACG:181 影视:180 网红:1879 春节:2190 翻唱:1848'],
+  ['场景', '开车:376 运动:366 睡眠:354 跳舞:378 学习:1876 清晨:353 KTV:361 店铺专用:263 校园:382 旅行:375 工作:386 广场舞:334 通勤:2202 宅家:2203 Citywalk:2214 露营:2213'],
+  ['心情', '伤感:146 解压:62 励志:58 开心:143 甜蜜:137 兴奋:139 安静:67 思念:160'],
+  ['年代', '00后:640 90后:639 80后:638 70后:637'],
+  ['流派', '流行:393 DJ:168 古风:127 佛乐:220 轻音乐:173 纯音乐:577 电子:391 喊麦:216 3D:1366 器乐:578 摇滚:389 民歌:1921 民谣:392 古典:390 嘻哈:387 乡村:399 爵士:397 R&B:394'],
+  ['语种', '华语:37 欧美:35 韩语:1093 粤语:13 日语:1091 小语种:12'],
+].map(([label, tags]) => [label, tags.split(' ').map((pair) => {
+  const [name, id] = pair.split(':');
+  return { name, id };
+})]);
+
+function PlaylistMenu({ tag, order, onTag, onOrder, layout, onLayout }) {
+  const [open, setOpen] = React.useState(false);
+  const root = React.useRef(null);
+  const trigger = React.useRef(null);
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const outside = (event) => { if (!root.current?.contains(event.target)) setOpen(false); };
+    const escape = (event) => {
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('click', outside, true);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('click', outside, true);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+  const chip = (item) => h('button', {
+    type: 'button', key: item.id, className: 'ac-genre', 'aria-pressed': item.id === tag.id,
+    onClick: () => { setOpen(false); onTag(item); trigger.current?.focus(); },
+  }, item.name);
+  return h('nav', { className: 'ac-playlist-menu', ref: root, 'aria-label': '歌单分类与排序' },
+    h('button', {
+      className: 'ac-genre-trigger', type: 'button', ref: trigger, 'aria-expanded': open,
+      onClick: () => setOpen(!open),
+    }, tag.name, h(Icon, { name: 'chevronDown', size: 15 })),
+    open && h('div', { className: 'ac-genre-popup' },
+      PLAYLIST_GROUPS.map(([label, tags]) => h('section', { key: label },
+        h('h3', null, label), h('div', null, tags.map(chip))))),
+    ['最热', '最新'].map((label) => h('button', {
+      key: label, type: 'button', 'aria-pressed': label === order,
+      title: label === '最热' ? '当前分类结果按播放量排序' : '当前分类结果按歌单编号从大到小排列',
+      onClick: () => { setOpen(false); onOrder(label); },
+    }, label)),
+    onLayout && h('div', { className: 'ac-layout-switch', role: 'group', 'aria-label': '歌单视图' },
+      [['list', '列表视图'], ['grid', '卡片视图']].map(([mode, label]) => h('button', {
+        key: mode, type: 'button', title: label, 'aria-label': label, 'aria-pressed': layout === mode,
+        onClick: () => { setOpen(false); onLayout(mode); },
+      }, h(Icon, { name: mode, size: 17 })))));
+}
+
+function PlaylistStatus({ loading, error, retry, empty }) {
+  if (loading) return h('div', { className: 'ac-loading' }, h(Controls.Spinner, { size: 18 }), '加载中…');
+  if (!error) return h(EmptyState, { title: empty, desc: '请换个分类或歌单试试。' });
+  return h(EmptyState, { title: '加载失败', desc: error,
+    action: h('button', { type: 'button', className: 'ac-btn ac-btn-primary', onClick: retry }, '重试') });
+}
+
+function PlaylistDetail({ item, rpc, player, back }) {
+  const [page, setPage] = React.useState(1);
+  const [attempt, retry] = React.useReducer((n) => n + 1, 0);
+  const [result, setResult] = React.useState({ tracks: [], loading: true });
   React.useEffect(() => {
     let alive = true;
-    if (!provider || !rpc || typeof rpc.recommend !== 'function' || !activeId) {
-      setSelected('');
-      setRec({ loading: false, tracks: [], categories: [], category: '', error: '' });
-      return undefined;
-    }
-    setRec((prev) => ({ ...prev, loading: true, error: '' }));
-    let request;
-    try { request = rpc.recommend({ provider, ...(selected ? { category: selected } : {}) }); }
-    catch (error) { setRec({ loading: false, tracks: [], categories: [], category: '', error: '' }); return undefined; }
-    Promise.resolve(request).then((result) => {
+    setResult((prev) => ({ ...prev, loading: true, error: '' }));
+    rpc.playlistTracks({ id: item.id, page }).then(({ tracks, hasMore }) => {
       if (!alive) return;
-      const categories = Array.isArray(result?.categories) ? result.categories : [];
-      setRec({
-        loading: false,
-        tracks: Array.isArray(result?.tracks) ? result.tracks : [],
-        categories,
-        category: typeof result?.category === 'string' ? result.category : selected,
-        error: '',
+      setResult((prev) => {
+        const list = page === 1 ? [] : prev.tracks;
+        const seen = new Set(list.map(player.keyOf));
+        const extra = tracks.filter((track) => !seen.has(player.keyOf(track)));
+        return { tracks: list.concat(extra), hasMore: hasMore && extra.length > 0, loading: false };
       });
     }).catch((error) => {
-      if (alive) {
-        setRec((prev) => ({
-          loading: false, tracks: [], categories: Array.isArray(prev.categories) ? prev.categories : [],
-          category: prev.category || selected, error: (error && error.message) || '网络错误',
-        }));
-      }
+      if (alive) setResult((prev) => ({ ...prev, loading: false, error: error.message || '网络错误' }));
     });
     return () => { alive = false; };
-  }, [activeId, provider, rpc, attempt, selected]);
-  const categories = Array.isArray(rec.categories) ? rec.categories : [];
-  if (!rec.loading && !rec.error && !rec.tracks.length && !categories.length) return null;
-  const activeCat = selected || rec.category;
-  const tabs = categories.length ? h('div', { className: 'ac-recommend-cats', role: 'tablist', 'aria-label': '推荐榜单' }, categories.map((cat) => h('button', {
-    key: cat.id, type: 'button', role: 'tab', 'aria-selected': activeCat === cat.id,
-    className: `ac-rec-cat${activeCat === cat.id ? ' is-active' : ''}`,
-    onClick: () => { if (cat.id !== activeCat) setSelected(cat.id); },
-  }, cat.name))) : null;
-  const errorBox = rec.error ? h('div', { className: 'ac-recommend-error', role: 'status' },
-    h('span', { className: 'ac-recommend-error-text' }, rec.error),
-    h('button', {
-      type: 'button', className: 'ac-btn ac-btn-ghost',
-      onClick: () => { setRec((prev) => ({ ...prev, loading: true, error: '' })); setAttempt((n) => n + 1); },
-    }, '重试')) : null;
-  const loadingBox = rec.loading ? h('div', { className: 'ac-recommend-loading' },
-    h(Controls.Spinner, { size: 22, color: 'var(--ac-primary)' }),
-    h('span', null, '正在加载推荐…')) : null;
-  const grid = !rec.loading && rec.tracks.length ? h('div', { className: 'ac-recommend-grid' }, rec.tracks.map((track, index) => h('button', {
-      key: `${player.keyOf(track)}:${index}`, type: 'button', className: 'ac-rec-card',
-      title: `${track.title} - ${track.artist || '未知歌手'}`, onClick: () => player.playList(rec.tracks, index),
-    },
-    h('span', { className: 'ac-rec-cover' }, track.cover
-      ? h('img', { src: track.cover, alt: '', loading: 'lazy', decoding: 'async', draggable: false, referrerPolicy: 'no-referrer' })
-      : h(Icon, { name: 'music', size: 18 })),
-    h('span', { className: 'ac-rec-meta' },
-      h('span', { className: 'ac-rec-title' }, track.title),
-      h('span', { className: 'ac-rec-artist' }, track.artist || '未知歌手'))))) : null;
-  return h('section', { className: 'ac-recommend' }, tabs, loadingBox, errorBox, grid);
+  }, [rpc, player, item.id, page, attempt]);
+  const { tracks, loading, error, hasMore } = result;
+  return h('div', { className: 'ac-playlist-detail' },
+    h('div', { className: 'ac-list-head' },
+      h('button', { type: 'button', className: 'ac-playlist-back', onClick: back }, h(Icon, { name: 'arrowLeft', size: 14 }), '返回歌单'),
+      h('span', { title: item.name }, item.name), h('span', { className: 'ac-list-count' }, item.total + ' 首')),
+    h('div', { className: 'ac-view' },
+      tracks.length > 0 && h(React.Fragment, null, h(ListColumns),
+        h('div', { className: 'ac-list' }, tracks.map((track, index) =>
+          h(TrackRow, { key: player.keyOf(track) + ':' + index, player, track, index, list: tracks, variant: 'playlist' })))),
+      !tracks.length || error ? h(PlaylistStatus, { loading, error, retry, empty: '歌单暂无曲目' })
+        : h(LoadMore, { hasMore, loading, itemCount: tracks.length, onLoad: () => setPage(page + 1) })));
+}
+
+function PlaylistCatalog({ rpc, tag, order, layout, onSelect }) {
+  const [result, setResult] = React.useState({ loading: true, items: [] });
+  const [attempt, retry] = React.useReducer((n) => n + 1, 0);
+  React.useEffect(() => {
+    let alive = true;
+    setResult({ loading: true, items: [] });
+    rpc.playlists({ id: tag.id }).then((items) => {
+      if (alive) setResult({ loading: false, items });
+    }).catch((error) => {
+      if (alive) setResult({ loading: false, items: [], error: error.message || '网络错误' });
+    });
+    return () => { alive = false; };
+  }, [rpc, tag.id, attempt]);
+  const sorted = React.useMemo(() => [...result.items].sort(order === '最热'
+    ? (a, b) => b.plays - a.plays : (a, b) => Number(b.id) - Number(a.id)), [result.items, order]);
+  if (!sorted.length) return h(PlaylistStatus, { ...result, retry, empty: '该分类暂无歌单' });
+  const cards = layout === 'grid';
+  return h('div', { className: 'ac-view ac-catalog' + (cards ? ' ac-catalog-grid' : ''), key: order + layout },
+    !cards && h('div', { className: 'ac-catalog-labels' }, h('span', null, '歌单名称'), h('span', null, '创建者'), h('span', null, '歌曲'), h('span', null, '播放量')),
+    sorted.map((item) => {
+      const plays = item.plays >= 10000 ? +(item.plays / 10000).toFixed(1) + ' 万' : item.plays;
+      return h('button', {
+        type: 'button', className: cards ? 'ac-playlist-card' : 'ac-playlist-row',
+        key: item.id, onClick: () => onSelect(item), title: item.name,
+      }, cards ? h('div', { className: 'ac-card-art' },
+        h(TrackCover, { track: item }),
+        h('span', { className: 'ac-card-plays', 'aria-label': '播放量 ' + plays }, h(Icon, { name: 'headphones', size: 13 }), plays))
+        : h(TrackCover, { track: item }),
+      h('strong', null, item.name), h('span', { className: 'ac-card-creator' }, item.creator || '—'),
+      h('span', null, item.total + ' 首'), !cards && h('span', null, plays),
+      !cards && h(Icon, { name: 'chevronDown', size: 14 }));
+    }));
+}
+
+function PlaylistHome({ rpc, player }) {
+  const [layout, setLayout] = React.useState('list');
+  const [tag, setTag] = React.useState(PLAYLIST_GROUPS[0][1][0]);
+  const [order, setOrder] = React.useState('最新');
+  const [detail, setDetail] = React.useState(null);
+  return h('div', { className: 'ac-playlist-home' },
+    h(PlaylistMenu, { tag, order, layout, onLayout: detail ? null : setLayout,
+      onTag: (item) => { setDetail(null); setTag(item.id ? item : PLAYLIST_GROUPS[0][1][0]); },
+      onOrder: (label) => { setDetail(null); setOrder(label); } }),
+    h('div', { className: 'ac-playlist-body', hidden: !!detail },
+      h(PlaylistCatalog, { key: tag.id, rpc, tag, order, layout, onSelect: setDetail })),
+    detail && h(PlaylistDetail, { item: detail, rpc, player, back: () => setDetail(null) }));
 }
 
 function SearchView({ player, rpc }) {
@@ -186,9 +270,13 @@ function SearchView({ player, rpc }) {
       state.error ? h('button', { className: 'ac-btn ac-btn-primary', type: 'button', onClick: () => location.reload() }, h('span', null, '重新加载')) : null);
   }
   if (!state.resultKeyword && !state.searching) {
-    const provider = state.provider || '';
-    return h('div', { className: 'ac-home' },
-      h(RecommendPanel, { key: `${snapshot.activeSourceId || 'none'}:${provider}`, player, rpc, activeId: snapshot ? snapshot.activeSourceId : '', provider }));
+    const active = snapshot.sources.find((item) => item.id === snapshot.activeSourceId);
+    const playlistProvider = active?.kind === 'lx' && active.providers.find((p) => p.id === 'kw');
+    if (!playlistProvider || state.provider !== 'kw') return h(EmptyState, {
+      title: '搜索歌曲', desc: '输入歌名、歌手或专辑，搜索当前平台的歌曲。',
+      action: playlistProvider && h('button', { type: 'button', className: 'ac-btn ac-btn-ghost', onClick: () => player.setProvider('kw') }, '切换到' + playlistProvider.name + '浏览歌单'),
+    });
+    return h(PlaylistHome, { key: active.id, player, rpc });
   }
   if (state.searching && state.result.length === 0) {
     return h('div', { className: 'ac-loading' }, h(Controls.Spinner, { size: 18, color: 'var(--ac-primary)' }), h('span', null, `正在搜索 “${state.keyword.trim() || state.resultKeyword}”…`));

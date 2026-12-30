@@ -1,14 +1,14 @@
 // 音影院服务端引擎：音源注册表、配置导入、搜索/播放地址/歌词解析与流票据。
 import { randomBytes } from 'node:crypto';
-import { STREAM_PREFIX, QUALITYS, PLAY_MODES, MAX_CONFIG_BYTES, MAX_BACKUP_BYTES, parseAction, parseSearchInput, parseResolveInput, parseSearchResult } from './protocol.mjs';
+import { STREAM_PREFIX, QUALITYS, PLAY_MODES, MAX_CONFIG_BYTES, MAX_BACKUP_BYTES, parseAction, parsePlaylistInput, parseSearchInput, parseResolveInput, parseSearchResult } from './protocol.mjs';
 import { parseSourceText, validateMusicBackup, MUSIC_BACKUP_FORMAT, MUSIC_BACKUP_VERSION } from './source-schema.mjs';
 import { renderTemplate, renderDeep, resolveValue, bitrateFor, sanitizeRaw, parseDuration, getPath } from './template.mjs';
 import { UpstreamError, upstreamText, upstreamJson } from './upstream.mjs';
-import { LxManager, looksLikeLxScript, parseLxMeta, lxSourceId, buildLxConfig } from './music/lx-runtime.mjs';
+import { LxManager, looksLikeLxScript, parseLxMeta, lxSourceId, buildLxConfig, LX_PROVIDER_NAMES } from './music/lx-runtime.mjs';
 import { searchLx, lxItemToTrack, LX_SEARCH_PROVIDERS } from './music/lx-sdk.mjs';
 import { fetchLxCover, fetchLxLyric } from './music/lx-media.mjs';
 import { createLxPlayback, pickQuality } from './music/lx-playback.mjs';
-import { fetchKuwoHome, fetchKuwoPlaylist, fetchKuwoChart, KUWO_CHART_LIMIT } from './music/kuwo-charts.mjs';
+import { fetchKuwoPlaylists, fetchKuwoPlaylistPage, fetchKuwoHome, fetchKuwoPlaylist, fetchKuwoChart, KUWO_CHART_LIMIT } from './music/kuwo-charts.mjs';
 import { fetchProviderCharts, PROVIDER_CHART_IDS } from './music/provider-charts.mjs';
 import { directAudioFetch } from './direct-fetch.mjs';
 
@@ -60,6 +60,18 @@ function normalizeState(raw) {
   state.sources = (Array.isArray(raw.sources) ? raw.sources : []).filter((entry) => {
     const config = entry?.config;
     return config && typeof config === 'object' && config.builtin !== 'archive' && config.id !== 'builtin-archive' && Array.isArray(config.providers) && Array.isArray(config.qualitys);
+  }).map((entry) => {
+    // 旧版本把 LX 平台的名称按官方名写进了 providers[].name；加载时按 id 迁移成展示别名，自定义音源保持原样。
+    const config = entry.config;
+    if (config.kind !== 'lx') return entry;
+    let changed = false;
+    const providers = config.providers.map((provider) => {
+      const display = provider && typeof provider.id === 'string' ? LX_PROVIDER_NAMES[provider.id] : undefined;
+      if (!display || provider.name === display) return provider;
+      changed = true;
+      return { ...provider, name: display };
+    });
+    return changed ? { ...entry, config: { ...config, providers } } : entry;
   });
   state.favorites = Array.isArray(raw.favorites) ? raw.favorites.slice(0, MAX_FAVORITES) : [];
   state.history = Array.isArray(raw.history) ? raw.history.slice(0, MAX_HISTORY) : [];
@@ -445,6 +457,22 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
             return;
         }
       });
+    },
+
+    async playlists(raw) {
+      return fetchKuwoPlaylists(parsePlaylistInput(raw), { fetchImpl, timeoutMs });
+    },
+
+    async playlistTracks(raw) {
+      const input = parsePlaylistInput(raw);
+      await ensure();
+      const { config } = activeFor(state, null);
+      if (config.kind !== 'lx' || !config.providers.some((p) => p.id === 'kw')) {
+        throw new UpstreamError('请切换到支持该平台的 LX 音源');
+      }
+      const { items, hasMore } = await fetchKuwoPlaylistPage(input, { fetchImpl, timeoutMs });
+      const tracks = items.map((item) => lxItemToTrack('kw', item, config.id)).filter(Boolean);
+      return parseSearchResult({ tracks, page: input.page, hasMore, sourceId: config.id, provider: 'kw' });
     },
 
     async search(raw) {

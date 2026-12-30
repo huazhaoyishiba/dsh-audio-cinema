@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   KG_CHARTS, TX_CHARTS, parseKgChart, fetchKgChart, parseTxChart, fetchTxChart,
-  parseWyToplist, parseWyChart, fetchProviderCharts,
+  parseWyToplist, parseWyChart, MG_CHARTS, parseMgChart, fetchMgChart, fetchProviderCharts,
 } from '../src/music/provider-charts.mjs';
 import { createCinema } from '../src/engine.mjs';
 import { parseRecommendInput } from '../src/protocol.mjs';
@@ -58,13 +58,43 @@ function wyTracks(count) {
   }));
 }
 
+function mgSongs(count) {
+  return Array.from({ length: count }, (_, i) => ({
+    relationSort: i + 1,
+    objectInfo: {
+      songId: String(1141552790 + i),
+      copyrightId: `6005666VX${i}`,
+      contentId: `60092900000${i}`,
+      songName: `咪咕歌${i + 1}`,
+      singer: '江辰',
+      artists: [{ id: '1108570334', name: '江辰' }, { id: '2', name: '合唱' }],
+      album: '相机',
+      albumId: '1141527199',
+      albumImgs: [
+        { imgSizeType: '01', img: 'http://d.musicapp.migu.cn/small.webp' },
+        { imgSizeType: '03', img: 'http://d.musicapp.migu.cn/large.webp' },
+      ],
+      length: '00:03:29',
+      lrcUrl: 'https://d.musicapp.migu.cn/lyric.lrc',
+      mrcUrl: 'https://d.musicapp.migu.cn/word.mrc',
+      rateFormats: [
+        { formatType: 'LQ', size: '1672964' },
+        { formatType: 'PQ', size: '3345556' },
+        { formatType: 'HQ', size: '8363574' },
+        { formatType: 'SQ', size: '30746442' },
+        { formatType: 'ZQ', androidSize: '65501969' },
+      ],
+    },
+  }));
+}
+
 function lxState() {
   return {
     schemaVersion: 1,
     sources: [{
       config: {
         id: 'lx-test', name: '测试 LX', kind: 'lx',
-        providers: [{ id: 'kw', name: '酷我音乐' }, { id: 'kg', name: '酷狗音乐' }, { id: 'tx', name: 'QQ音乐' }, { id: 'wy', name: '网易云音乐' }],
+        providers: [{ id: 'kw', name: '酷我音乐' }, { id: 'kg', name: '酷狗音乐' }, { id: 'tx', name: 'QQ音乐' }, { id: 'wy', name: '网易云音乐' }, { id: 'mg', name: '咪咕音乐' }],
         qualitys: ['128k', '320k'],
       },
       origin: { type: 'script' },
@@ -117,8 +147,8 @@ test('酷狗榜单：解析歌手、封面、时长与各档位 hash，单次最
   assert.equal(viaFetch.length, 20);
   assert.match(calls[0].url, /^http:\/\/mobilecdn\.kugou\.com\/api\/v3\/rank\/song\?rankid=8888&page=1&pagesize=20&version=9108&plat=0&with_res_tag=0$/);
   assert.ok(calls[0].headers['User-Agent']);
-  await assert.rejects(() => fetchKgChart('abc', { fetchImpl }), /酷狗榜单编号无效/);
-  await assert.rejects(() => fetchKgChart('8888', { fetchImpl: async () => okJson({ err_code: 30000 }) }), /酷狗榜单返回异常/);
+  await assert.rejects(() => fetchKgChart('abc', { fetchImpl }), /枸杞音乐榜单编号无效/);
+  await assert.rejects(() => fetchKgChart('8888', { fetchImpl: async () => okJson({ err_code: 30000 }) }), /枸杞音乐榜单返回异常/);
   await assert.rejects(() => fetchProviderCharts('kg', { fetchImpl: async () => okJson({ data: { info: [] } }) }), /榜单暂无曲目/);
 });
 
@@ -158,8 +188,8 @@ test('QQ音乐巅峰榜：解析 songlist.data、strMediaMid、歌手数组与�
   assert.equal(result.items.length, 20);
   assert.ok(calls[0].url.startsWith('https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?topid=26&'));
   assert.ok(calls[0].url.includes('song_begin=0') && calls[0].url.includes('song_num=20'));
-  await assert.rejects(() => fetchTxChart('x'), /QQ音乐榜单编号无效/);
-  await assert.rejects(() => fetchTxChart('26', { fetchImpl: async () => okJson({ code: 1 }) }), /QQ音乐榜单返回异常/);
+  await assert.rejects(() => fetchTxChart('x'), /秋叶音乐榜单编号无效/);
+  await assert.rejects(() => fetchTxChart('26', { fetchImpl: async () => okJson({ code: 1 }) }), /秋叶音乐榜单返回异常/);
 
   const picked = await fetchProviderCharts('tx', { category: '62', fetchImpl: async () => okJson(data) });
   assert.equal(picked.provider, 'tx');
@@ -221,7 +251,70 @@ test('网易云榜单：解析 toplist 分类与 playlist/detail 曲目，eapi �
   // 请求失败（无网络）与空结果都抛出明确原因。
   await assert.rejects(() => fetchProviderCharts('wy', { fetchImpl: async () => { throw new Error('网络连接被重置'); }, timeoutMs: 1000 }), /网络连接被重置/);
   await assert.rejects(() => fetchProviderCharts('wy', { fetchImpl: async () => okJson({ code: 200, list: [] }) }), /榜单暂无数据/);
-  await assert.rejects(() => fetchProviderCharts('mg', {}), /暂不支持该平台的推荐：mg/);
+  await assert.rejects(() => fetchProviderCharts('demo', {}), /暂不支持该平台的推荐：demo/);
+});
+
+test('咪咕榜单：解析 artists/albumImgs/hh:mm:ss 与各档位，分类回落首个', async () => {
+  const data = { code: '000000', columnInfo: { columnTitle: '抖音热歌榜', contents: mgSongs(25) } };
+  const items = parseMgChart(data);
+  assert.equal(items.length, 20);
+  const first = items[0];
+  assert.equal(first.singer, '江辰、合唱');
+  assert.equal(first.name, '咪咕歌1');
+  assert.equal(first.albumName, '相机');
+  assert.equal(first.albumId, '1141527199');
+  assert.equal(first.source, 'mg');
+  assert.equal(first.songmid, '1141552790');
+  assert.equal(first.songId, '1141552790');
+  assert.equal(first.copyrightId, '6005666VX0');
+  assert.equal(first.contentId, '600929000000');
+  assert.equal(first.interval, '03:29');
+  assert.equal(first._interval, 209);
+  assert.equal(first.img, 'https://d.musicapp.migu.cn/large.webp');
+  assert.equal(first.lrcUrl, 'https://d.musicapp.migu.cn/lyric.lrc');
+  assert.equal(first.mrcUrl, 'https://d.musicapp.migu.cn/word.mrc');
+  assert.deepEqual(first.types, [
+    { type: '128k', size: '3.19MB' }, { type: '320k', size: '7.98MB' },
+    { type: 'flac', size: '29.32MB' }, { type: 'flac24bit', size: '62.47MB' },
+  ]);
+  assert.equal(first._types['320k'].size, '7.98MB');
+  assert.equal(parseMgChart(data, 500).length, 25, '上限 30 仍受实际条数 25 限制');
+
+  // 缺版权编号或歌名的条目不能交给 LX 脚本播放；没有档位时兜底 128k；singer 可回退字符串。
+  const odd = parseMgChart({ columnInfo: { contents: [
+    { objectInfo: { songId: '1', songName: '无版权', singer: '甲' } },
+    { objectInfo: { songId: '2', copyrightId: 'C2', songName: '', singer: '甲' } },
+    { objectInfo: { songId: '3', copyrightId: 'C3', songName: '轻量', singer: '乙', length: '03:07' } },
+  ] } });
+  assert.equal(odd.length, 1);
+  assert.equal(odd[0].singer, '乙');
+  assert.equal(odd[0].interval, '03:07');
+  assert.deepEqual(odd[0].types, [{ type: '128k', size: '' }]);
+
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ url: String(url), headers: options?.headers ?? {} });
+    return okJson(data);
+  };
+  const result = await fetchMgChart('83049014', { fetchImpl, timeoutMs: 3000 });
+  assert.equal(result.name, '抖音热歌榜');
+  assert.equal(result.items.length, 20);
+  assert.equal(calls[0].url, 'https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/querycontentbyId.do?columnId=83049014&needAll=0');
+  assert.equal(calls[0].headers.Referer, 'https://app.c.nf.migu.cn/');
+  assert.equal(calls[0].headers.channel, '0146921');
+  assert.ok(calls[0].headers['User-Agent']);
+  await assert.rejects(() => fetchMgChart('abc', { fetchImpl }), /蜜糖音乐榜单编号无效/);
+  await assert.rejects(() => fetchMgChart('83049014', { fetchImpl: async () => okJson({ code: '000001', info: '系统繁忙' }) }), /蜜糖音乐榜单返回异常（系统繁忙）/);
+
+  const picked = await fetchProviderCharts('mg', { category: '83049116', fetchImpl });
+  assert.equal(picked.provider, 'mg');
+  assert.equal(picked.category, '83049116');
+  assert.deepEqual(picked.categories, MG_CHARTS);
+  assert.ok(calls.at(-1).url.includes('columnId=83049116&needAll=0'));
+  const fell = await fetchProviderCharts('mg', { category: '不存在', fetchImpl });
+  assert.equal(fell.category, '83048887');
+  assert.ok(calls.at(-1).url.includes('columnId=83048887&needAll=0'));
+  await assert.rejects(() => fetchProviderCharts('mg', { fetchImpl: async () => okJson({ code: '000000', columnInfo: { contents: [] } }) }), /榜单暂无曲目/);
 });
 
 test('引擎：recommend 按 provider 路由到各平台榜单，缺 provider 或不支持时返回空，失败抛中文原因', async () => {
@@ -231,6 +324,7 @@ test('引擎：recommend 按 provider 路由到各平台榜单，缺 provider �
     calls.push(href);
     if (href.startsWith('http://mobilecdn.kugou.com/api/v3/rank/song?')) return okJson({ err_code: 0, data: { info: kgSongs(25) } });
     if (href.startsWith('https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?')) return okJson({ code: 0, topinfo: { ListName: '巅峰榜·飙升榜' }, songlist: txSongs(25) });
+    if (href.startsWith('https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/querycontentbyId.do?')) return okJson({ code: '000000', columnInfo: { columnTitle: '抖音热歌榜', contents: mgSongs(25) } });
     throw new Error('unexpected fetch: ' + href);
   };
   const engine = createCinema({ load: () => lxState(), save: async () => {}, fetchImpl, timeoutMs: 3000, now: () => 1000 });
@@ -266,9 +360,23 @@ test('引擎：recommend 按 provider 路由到各平台榜单，缺 provider �
   assert.equal(tx.tracks[0].raw.strMediaMid, 'media0');
   assert.ok(calls.some((href) => href.includes('topid=62&') && href.includes('song_num=20')));
 
+  const mg = await engine.recommend({ provider: 'mg', category: '83049014' });
+  assert.equal(mg.provider, 'mg');
+  assert.equal(mg.category, '83049014');
+  assert.deepEqual(mg.categories, MG_CHARTS);
+  assert.equal(mg.tracks.length, 20);
+  assert.equal(mg.tracks[0].provider, 'mg');
+  assert.equal(mg.tracks[0].id, 'mg:1141552790:6005666VX0');
+  assert.equal(mg.tracks[0].title, '咪咕歌1');
+  assert.equal(mg.tracks[0].artist, '江辰、合唱');
+  assert.equal(mg.tracks[0].duration, 209);
+  assert.equal(mg.tracks[0].cover, 'https://d.musicapp.migu.cn/large.webp');
+  assert.equal(mg.tracks[0].raw.copyrightId, '6005666VX0');
+  assert.ok(calls.some((href) => href.includes('querycontentbyId.do?columnId=83049014&needAll=0')));
+
   // 没带 provider、或该平台不在当前音源 providers 里：返回空结构，不请求上游。
   const before = calls.length;
-  for (const input of [{}, { category: '8888' }, { provider: 'mg' }]) {
+  for (const input of [{}, { category: '8888' }, { provider: 'demo' }]) {
     const empty = await engine.recommend(input);
     assert.deepEqual(empty.tracks, []);
     assert.equal(empty.provider, '');
