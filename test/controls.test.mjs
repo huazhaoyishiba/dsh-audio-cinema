@@ -108,21 +108,25 @@ test('切换确认弹框关闭时不渲染，打开时给出播放提示并可�
   assert.equal(ConfirmDialog({ open: false, title: 'x', message: 'y' }), null);
   const actions = [];
   const dialog = ConfirmDialog({
-    open: true, title: '音乐正在播放',
-    message: '歌曲《青丝》正在播放，切换到影视后将暂停播放，是否切换？',
+    open: true, title: '切换到影视？', message: '当前歌曲将暂停，回来后可以继续听。',
+    media: { name: '青丝', subtitle: '歌手', artwork: '封面' },
+    cancelText: '继续听歌', confirmText: '暂停并切换',
     onConfirm: () => actions.push('confirm'), onCancel: () => actions.push('cancel'),
   });
   assert.equal(dialog.props['data-switch-confirm'], '');
   const [backdrop, section] = dialog.children;
   assert.equal(section.props.role, 'alertdialog');
   assert.equal(section.props['aria-modal'], 'true');
-  const [head, actionsRow] = section.children;
-  const copy = head.children[1];
-  assert.equal(copy.children[0].children[0], '音乐正在播放');
-  assert.match(copy.children[1].children[0], /歌曲《青丝》正在播放/);
+  const [title, message, media, actionsRow] = section.children;
+  assert.equal(section.props['aria-describedby'], [message.props.id, media.props.id].join(' '));
+  assert.equal(title.children[0], '切换到影视？');
+  assert.match(message.children[0], /当前歌曲将暂停/);
+  assert.equal(media.children[0].children[0], '封面');
+  assert.equal(media.children[1].children[0].children[0], '青丝');
+  assert.equal(media.children[1].children[1].children[0], '歌手');
   const [cancel, confirm] = actionsRow.children;
-  assert.equal(cancel.children[0], '取消');
-  assert.equal(confirm.children[0], '切换');
+  assert.equal(cancel.children[0], '继续听歌');
+  assert.equal(confirm.children[0], '暂停并切换');
   backdrop.props.onClick();
   cancel.props.onClick();
   confirm.props.onClick();

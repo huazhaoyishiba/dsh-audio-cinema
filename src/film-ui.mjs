@@ -1236,12 +1236,6 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
   const nowText = playing
     ? `${playing.error ? '播放失败 · ' : playing.loading ? '正在加载 · ' : '正在播放 · '}${(playing.detail && playing.detail.name) || ''}${playing.episodeName ? ` · ${playing.episodeName}` : ''}`
     : '';
-  const pendingVideoName = (playing && playing.detail && playing.detail.name) || '';
-  const pendingVideoEpisode = (playing && playing.episodeName) || '';
-  const switchToMusicMessage = pendingVideoName
-    ? `视频《${pendingVideoName}》${pendingVideoEpisode ? ' ' + pendingVideoEpisode : ''}正在播放，切换到音乐后将停止播放，是否切换？`
-    : '有视频正在播放，切换到音乐后将停止播放，是否切换？';
-
   let overlay = null;
   if (playing && !stageVisible) {
       overlay = null;
@@ -1325,8 +1319,12 @@ export function FilmApp({ rpc, Hls, onMusic, version = 'dev', settingsOpen = fal
         }),
         overlay,
         h(Controls.ConfirmDialog, {
-          open: pendingMusicSwitch, title: '视频正在播放', message: switchToMusicMessage,
-          confirmText: '切换', cancelText: '取消',
+          open: pendingMusicSwitch, title: '切换到音乐？', message: '当前视频将停止播放，观看进度会保留。',
+          media: pendingMusicSwitch && playing && {
+            name: playing.detail?.name || '当前视频', subtitle: playing.episodeName,
+            artwork: h(Poster, { url: playing.detail?.poster }),
+          },
+          confirmText: '停止并切换', cancelText: '继续观看',
           onConfirm: confirmMusicSwitch, onCancel: cancelMusicSwitch,
         }),
         stageVisible && !(playing && playing.error)

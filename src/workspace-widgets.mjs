@@ -1,6 +1,7 @@
 // 插件作用域内的悬浮播放器与悬浮歌词：共享同一个音乐播放器与音频元素。
 import * as React from 'react';
 import { Spinner } from 'controls';
+import { Icon, MODE_LABELS, TrackCover, fmtTime } from './music-ui/shared.mjs';
 
 const h = React.createElement;
 
@@ -20,10 +21,15 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
     const WIDGET_POS_KEY = 'audio-cinema.workspace-player-position';
     const WIDGET_MARGIN = 8;
     const widgetClamp = (value, min, max) => Math.max(min, Math.min(value, Math.max(min, max)));
-    const widgetTime = (seconds) => {
-      const total = Math.max(0, Math.floor(Number(seconds) || 0));
-      return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-    };
+    const STYLE_KEY = 'audio-cinema.workspace-player-style';
+    const styles = { breeze: '清爽常驻', stack: '队列优先', vista: '封面随听' };
+    function readStyle() {
+      try {
+        const value = safeStorage()?.getItem(STYLE_KEY);
+        if (Object.hasOwn(styles, value)) return value;
+      } catch { /* 存储不可用时仍可切换 */ }
+      return 'breeze';
+    }
     function readWidgetPos() {
       try {
         const raw = JSON.parse(safeStorage()?.getItem(WIDGET_POS_KEY) || 'null');
@@ -65,8 +71,63 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
       }
     }
 
-    // 全局浮层：只在离开音影院时出现。收起时是一个可拖动的圆形按钮（有封面显示封面，播放时有小圆点）；
-    // 点击展开成卡片：继续/暂停、上一首/下一首、拖动进度、搜歌（回车或点搜索）、点击结果或队列条目播放。
+    function equalizer(playing) {
+      return h('span', { className: `acw-eq${playing ? ' is-playing' : ''}`, 'aria-hidden': true }, h('i'), h('i'), h('i'));
+    }
+
+    // 进度变化时不重复生成整份队列和缩略图。
+    const SongList = React.memo(function SongList({ player, list, currentKey, playing, resultsMode, thumbnails, message }) {
+      const listRef = React.useRef(null);
+      React.useEffect(() => {
+        const el = listRef.current;
+        const row = el.querySelector('.is-current');
+        el.scrollTop = !resultsMode && row ? Math.max(0, row.offsetTop - row.offsetHeight) : 0;
+      }, [currentKey, resultsMode, list, thumbnails]);
+      return h('div', { className: 'acw-list', ref: listRef },
+        message ? h('div', { className: 'acw-empty', role: 'status' }, message) :
+        list.map((item, index) => {
+          const key = player.keyOf(item);
+          const current = currentKey === key;
+          return h('button', {
+            key: `${key}:${index}`, type: 'button', 'aria-current': current || undefined,
+            className: `acw-row${current ? ' is-current' : ''}`,
+            onClick: () => resultsMode ? player.playList(list, index) : player.playAt(index),
+          },
+          h('span', { className: 'acw-row-index' },
+            thumbnails && h(TrackCover, { track: item, small: true }),
+            current ? equalizer(playing) : !thumbnails && String(index + 1).padStart(2, '0')),
+          h('span', { className: 'acw-row-main' },
+            h('span', { className: 'acw-row-title', title: item.title }, item.title),
+            h('span', { className: 'acw-row-artist' }, item.artist || '未知歌手')),
+          h('span', { className: 'acw-time' }, item.duration > 0 ? fmtTime(item.duration) : '--:--'));
+        }));
+    });
+
+    function Volume({ player, state }) {
+      const [open, setOpen] = React.useState(false);
+      const ref = React.useRef(null);
+      React.useEffect(() => {
+        if (!open) return;
+        const close = event => { if (!ref.current?.contains(event.target)) setOpen(false); };
+        document.addEventListener('pointerdown', close, true);
+        return () => document.removeEventListener('pointerdown', close, true);
+      }, [open]);
+      const value = state.muted ? 0 : state.volume;
+      const icon = value ? 'volume' : 'mute';
+      const label = state.muted ? '取消静音' : '静音';
+      return h('div', { ref, className: 'acw-volume', onKeyDown: e => {
+        if (open && e.key === 'Escape') { e.stopPropagation(); setOpen(false); ref.current.firstChild.focus(); }
+      } },
+        h('button', { type: 'button', className: 'acw-ctl', 'aria-label': '调节音量', title: '调节音量',
+          'aria-expanded': open, onClick: () => setOpen(!open) }, h(Icon, { name: icon, size: 18 })),
+        open && h('div', { className: 'acw-volume-pop' },
+          h('button', { type: 'button', className: 'acw-icon-btn', title: label, 'aria-label': label,
+            onClick: () => player.toggleMute() }, h(Icon, { name: icon, size: 16 })),
+          h('input', { type: 'range', 'aria-label': '音量', min: 0, max: 1, step: 0.01, value,
+            onChange: e => player.setVolume(Number(e.target.value)) }),
+          h('span', null, Math.round(value * 100) + '%')));
+    }
+
     function FloatingReturn({ usePanelInfo }) {
       const player = sharedPlayer.player;
       const [, refresh] = React.useReducer((n) => n + 1, 0);
@@ -81,8 +142,18 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
         x: (typeof window !== 'undefined' ? window.innerWidth : 1280) - 24 - 48,
         y: (typeof window !== 'undefined' ? window.innerHeight : 820) - 24 - 48,
       });
+      const [layout, setLayout] = React.useState(readStyle);
+      const [finding, setFinding] = React.useState(false);
+      const [drawer, setDrawer] = React.useState(false);
+      const [compact, setCompact] = React.useState(false);
+      const searchRef = React.useRef(null);
       const [query, setQuery] = React.useState('');
       const [resultsMode, setResultsMode] = React.useState(false);
+      const stack = layout === 'stack';
+      const vista = layout === 'vista';
+      const breeze = layout === 'breeze';
+      const searchOpen = finding || resultsMode;
+      const listOpen = searchOpen || (vista ? drawer : !compact);
       const [coverFailed, setCoverFailed] = React.useState(false);
       const composingRef = React.useRef(false);
       const rootRef = React.useRef(null);
@@ -118,20 +189,31 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
           });
         };
         clampIntoView();
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(clampIntoView) : null;
+        if (rootRef.current) observer?.observe(rootRef.current);
         window.addEventListener('resize', clampIntoView);
-        return () => window.removeEventListener('resize', clampIntoView);
+        return () => { observer?.disconnect(); window.removeEventListener('resize', clampIntoView); };
       }, [visible, expanded]);
 
       // 展开时按 Esc 收起；不拦截事件，宿主自己的 Esc 逻辑照常。
       React.useEffect(() => {
         if (!visible || !expanded) return undefined;
         const onKey = (event) => {
+          if (event.isComposing || event.defaultPrevented) return;
+          if (event.key === '/' && rootRef.current?.contains(event.target) && event.target.tagName !== 'INPUT') {
+            event.preventDefault();
+            setFinding(true);
+            searchRef.current?.focus();
+          }
           if (event.key === 'Escape') { setPos(collapsedPosRef.current); setExpanded(false); }
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
       }, [visible, expanded]);
 
+      React.useEffect(() => {
+        if (finding && expanded) searchRef.current?.focus();
+      }, [finding, expanded]);
       if (!visible || !player) return null;
 
       const savePos = (next) => {
@@ -140,7 +222,7 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
 
       const startDrag = (event, skipButtons) => {
         if (event.button !== undefined && event.button !== 0) return;
-        if (skipButtons && event.target && typeof event.target.closest === 'function' && event.target.closest('button')) return;
+        if (skipButtons && event.target && typeof event.target.closest === 'function' && event.target.closest('button, select, input, label')) return;
         dragRef.current = {
           pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
           originX: pos.x, originY: pos.y, latestX: pos.x, latestY: pos.y,
@@ -196,6 +278,7 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
           return;
         }
         if (!value.trim()) {
+          if (!breeze) setFinding(true);
           setResultsMode(false);
           player.setKeyword('');
           return;
@@ -205,6 +288,7 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
         player.setKeyword(value);
       };
       const clearSearch = () => {
+        setFinding(false);
         setQuery('');
         setResultsMode(false);
         player.setKeyword('');
@@ -221,23 +305,90 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
         })
         : null;
 
-      const renderRow = (item, index) => {
-        const current = !!track && player.keyOf(track) === player.keyOf(item);
-        const activate = () => { if (resultsMode) player.playList(state.result, index); else player.playAt(index); };
-        return h('div', {
-          key: `${player.keyOf(item)}:${index}`, role: 'button', tabIndex: 0,
-          className: `acw-row${current ? ' is-current' : ''}`,
-          onClick: activate,
-          onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } },
-        },
-        h('span', { className: 'acw-row-index' }, current
-          ? h('span', { className: `acw-eq${playing ? ' is-playing' : ''}`, 'aria-label': '当前歌曲' }, h('i'), h('i'), h('i'))
-          : String(index + 1)),
-        h('span', { className: 'acw-row-main' },
-          h('span', { className: 'acw-row-title', title: item.title }, item.title),
-          h('span', { className: 'acw-row-artist' }, item.artist || '未知歌手')),
-        current ? h('span', { className: 'acw-row-tag' }, playing ? '播放中' : '当前') : null);
+      const dragProps = {
+        onPointerDown: event => startDrag(event, true),
+        onPointerMove: moveDrag, onPointerUp: endDrag, onPointerCancel: endDrag,
       };
+      const changeStyle = event => {
+        const value = event.target.value;
+        setLayout(value);
+        if (value === 'breeze') setFinding(false);
+        try { safeStorage()?.setItem(STYLE_KEY, value); } catch { /* 仅记住本次选择 */ }
+      };
+      const action = (name, label, onClick, props = {}) => h('button', {
+        type: 'button', className: 'acw-icon-btn', title: label, 'aria-label': label, onClick, ...props,
+      }, h(Icon, { name, size: 18 }));
+      const searchButton = action('search', '搜索歌曲', () => {
+        setFinding(true);
+        searchRef.current?.focus();
+      });
+      const toolbar = h('div', { className: 'acw-tools' },
+        stack && !searchOpen && searchButton,
+        h('label', { className: 'acw-icon-btn acw-style', title: '切换样式 · ' + styles[layout] },
+          h(Icon, { name: 'grid', size: 16 }),
+          h('select', { value: layout, onChange: changeStyle, 'aria-label': '切换样式' },
+            Object.entries(styles).map(([value, label]) => h('option', { key: value, value }, label)))),
+        h('button', { type: 'button', className: 'acw-icon-btn', title: '打开音影院', 'aria-label': '打开音影院', onClick: openMain }, h(WidgetIcon, { name: 'panel' })),
+        action('chevronDown', '收起', () => { setPos(collapsedPosRef.current); setExpanded(false); }));
+      const [modeLabel, modeIcon] = MODE_LABELS[state.mode] || MODE_LABELS.list;
+      const meta = h('div', { className: 'acw-head', title: '按住这里拖动', ...dragProps },
+        !vista && h('span', { className: 'acw-avatar' }, cover || h(WidgetIcon, { name: 'music' })),
+        h('div', { className: 'acw-meta' },
+          h('div', { className: 'acw-heading' },
+            h('div', { className: 'acw-title', title: track?.title }, track?.title || '音影院'),
+            playing && !stack && equalizer(true)),
+          h('div', { className: 'acw-sub' }, track ? (track.artist || '未知歌手') : '未在播放')));
+      const controls = h('div', { className: 'acw-controls' },
+        breeze && action(modeIcon, '播放模式：' + modeLabel, () => player.cycleMode()),
+        vista && searchButton,
+        action('prev', '上一首', () => player.prev(), { className: 'acw-ctl', disabled: !track }),
+        h('button', {
+          type: 'button', className: 'acw-ctl acw-ctl-play',
+          title: resolving ? '正在加载音频…' : playing ? '暂停' : '播放',
+          'aria-label': resolving ? '正在加载音频…' : playing ? '暂停' : '播放',
+          disabled: !track && !playing, onClick: () => player.togglePlay(),
+        }, resolving ? h(Spinner, { size: 16, color: breeze ? '#fff' : '#172642' }) : h(WidgetIcon, { name: playing ? 'pause' : 'play', size: 24 })),
+        action('next', '下一首', () => player.next(), { className: 'acw-ctl', disabled: !track }),
+        breeze && h(Volume, { player, state }),
+        vista && action('queue', '播放队列', () => {
+          if (searchOpen) clearSearch();
+          setDrawer(searchOpen || !drawer);
+        }, { 'aria-expanded': listOpen && !searchOpen }));
+      const progressBar = h('div', { className: 'acw-progress-row' },
+        h('span', { className: 'acw-time' }, fmtTime(state.position)),
+        h('input', {
+          className: 'acw-progress', type: 'range', min: 0, max: 1000, step: 1, value: progress,
+          disabled: !track || duration <= 0, 'aria-label': '播放进度', style: { '--fill': progressFill },
+          onChange: event => player.seek((Number(event.target.value) / 1000) * duration),
+        }),
+        h('span', { className: 'acw-time' }, duration > 0 ? fmtTime(duration) : '--:--'));
+      const message = resultsMode && (state.searching || (!state.searchError && state.resultKeyword !== query.trim())) && !list.length ? '正在搜索…'
+        : resultsMode && state.searchError ? state.searchError
+          : list.length ? '' : resultsMode ? '没有找到相关歌曲，换个关键词试试' : '队列是空的，搜首歌听听吧';
+      const search = (breeze || searchOpen) && h('form', {
+        className: 'acw-search', role: 'search', onSubmit: e => { e.preventDefault(); if (!composingRef.current) submitSearch(); },
+        onKeyDown: e => { if (e.key === 'Escape' && !composingRef.current) { e.preventDefault(); clearSearch(); searchRef.current?.blur(); } },
+      },
+        h(Icon, { name: 'search', size: 16 }),
+        h('input', {
+          ref: searchRef, className: 'acw-search-input', type: 'search', placeholder: stack ? '歌曲或歌手' : '搜索歌曲或歌手', 'aria-label': '搜索歌曲',
+          value: query, autoComplete: 'off', spellCheck: false,
+          onChange: e => changeSearch(e.target.value, { composing: composingRef.current }),
+          onCompositionStart: () => { composingRef.current = true; },
+          onCompositionEnd: e => { composingRef.current = false; changeSearch(e.target.value); },
+        }),
+        query && action('close', '清空搜索', clearSearch),
+        !breeze && h('button', { type: 'button', className: 'acw-cancel', onClick: clearSearch }, '取消'));
+      const heading = h('button', {
+        type: 'button', className: 'acw-list-head', 'aria-expanded': listOpen,
+        onClick: () => {
+          if (searchOpen) { clearSearch(); setCompact(false); setDrawer(true); }
+          else if (vista) setDrawer(false);
+          else setCompact(!compact);
+        },
+      }, resultsMode ? '搜索结果' : '播放队列',
+      h('span', { className: 'acw-list-count' }, `${list.length} 首`),
+      h(Icon, { name: searchOpen || vista ? 'close' : 'chevronDown', size: 16 }));
 
       return h('div', {
         ref: rootRef,
@@ -246,64 +397,16 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
         'data-audio-cinema-return': 'true',
       },
       expanded
-        ? h('section', { className: 'acw-card', 'aria-label': '音影院悬浮播放器' },
-          h('div', {
-            className: 'acw-head', title: '按住这里拖动',
-            onPointerDown: (event) => startDrag(event, true),
-            onPointerMove: moveDrag, onPointerUp: endDrag, onPointerCancel: endDrag,
-          },
-          h('span', { className: 'acw-avatar' }, cover || h(WidgetIcon, { name: 'music', size: 17 })),
-          h('div', { className: 'acw-meta' },
-            h('div', { className: 'acw-title', title: track ? track.title : '' }, track ? track.title : '音影院'),
-            h('div', { className: 'acw-sub' }, track ? (track.artist || '未知歌手') : '未在播放')),
-          playing ? h('span', { className: 'acw-eq is-playing', 'aria-hidden': true }, h('i'), h('i'), h('i')) : null,
-          h('button', { type: 'button', className: 'acw-icon-btn', title: '打开音影院', 'aria-label': '打开音影院', onClick: openMain }, h(WidgetIcon, { name: 'panel', size: 17 })),
-          h('button', {
-            type: 'button', className: 'acw-icon-btn', title: '收起', 'aria-label': '收起',
-            onClick: () => { setPos(collapsedPosRef.current); setExpanded(false); },
-          }, h(WidgetIcon, { name: 'collapse', size: 17 }))),
-        h('div', { className: 'acw-progress-row' },
-          h('span', { className: 'acw-time' }, widgetTime(state.position)),
-          h('input', {
-            className: 'acw-progress', type: 'range', min: 0, max: 1000, step: 1, value: progress,
-            disabled: !track || duration <= 0, 'aria-label': '播放进度', style: { '--fill': progressFill },
-            onChange: (event) => player.seek((Number(event.target.value) / 1000) * duration),
-          }),
-          h('span', { className: 'acw-time' }, duration > 0 ? widgetTime(duration) : '--:--')),
-        h('div', { className: 'acw-controls' },
-          h('button', { type: 'button', className: 'acw-ctl', title: '上一首', 'aria-label': '上一首', disabled: !track, onClick: () => player.prev() }, h(WidgetIcon, { name: 'prev', size: 20 })),
-          h('button', {
-            type: 'button', className: `acw-ctl acw-ctl-play${resolving ? ' is-loading' : ''}`,
-            title: resolving ? '正在加载音频…' : playing ? '暂停' : '播放',
-            'aria-label': resolving ? '正在加载音频…' : playing ? '暂停' : '播放',
-            disabled: !track && state.status !== 'playing',
-            onClick: () => player.togglePlay(),
-          }, resolving ? h(Spinner, { size: 16, color: '#ffffff' }) : h(WidgetIcon, { name: playing ? 'pause' : 'play', size: 19 })),
-          h('button', { type: 'button', className: 'acw-ctl', title: '下一首', 'aria-label': '下一首', disabled: !track, onClick: () => player.next() }, h(WidgetIcon, { name: 'next', size: 20 }))),
-        state.status === 'error' && state.error ? h('div', { className: 'acw-error', role: 'alert', title: state.error }, state.error) : null,
-        h('form', { className: 'acw-search', role: 'search', onSubmit: (event) => { event.preventDefault(); submitSearch(); } },
-          h('span', { className: 'acw-search-icon' }, h(WidgetIcon, { name: 'search', size: 15 })),
-          h('input', {
-            className: 'acw-search-input', type: 'search', placeholder: '输入歌名或歌手，自动搜索…', 'aria-label': '搜索歌曲',
-            value: query, autoComplete: 'off', spellCheck: false,
-            onChange: (event) => changeSearch(event.target.value, { composing: composingRef.current }),
-            onCompositionStart: () => { composingRef.current = true; },
-            onCompositionEnd: (event) => { composingRef.current = false; changeSearch(event.target.value); },
-          }),
-          query ? h('button', { type: 'button', className: 'acw-search-clear', title: '清空搜索', 'aria-label': '清空搜索', onClick: clearSearch }, h(WidgetIcon, { name: 'close', size: 13 })) : null,
-          h('button', { type: 'submit', className: 'acw-search-go', disabled: state.searching || !query.trim() }, state.searching ? '搜索中' : '搜索')),
-        h('div', { className: 'acw-list-head' },
-          h('span', null, resultsMode ? '搜索结果' : '播放队列'),
-          h('span', { className: 'acw-list-count' }, `${list.length} 首`)),
-        h('div', { className: 'acw-list', role: 'list' },
-          resultsMode && state.searching && !list.length
-            ? h('div', { className: 'acw-empty' }, '正在搜索…')
-            : resultsMode && state.searchError
-              ? h('div', { className: 'acw-empty is-error' }, state.searchError)
-              : list.length
-                ? list.map(renderRow)
-                : h('div', { className: 'acw-empty' }, resultsMode ? '没有找到相关歌曲，换个关键词试试' : '队列是空的，搜首歌听听吧')),
-        h('div', { className: 'acw-foot' }, '按住顶部拖动 · 位置会记住'))
+        ? h('section', { className: 'acw-card acw-' + layout, 'aria-label': '音影院悬浮播放器' },
+          h('div', { className: 'acw-grip', title: '拖动浮窗', ...dragProps }),
+          stack && h('div', { className: 'acw-top', ...dragProps }, searchOpen ? search : heading, toolbar),
+          h('div', { className: 'acw-player' + (vista && listOpen ? ' is-short' : '') },
+            vista && h('div', { className: 'acw-art', ...dragProps }, cover),
+            !stack && toolbar, meta, progressBar, controls),
+          state.status === 'error' && state.error && h('div', { className: 'acw-error', role: 'alert', title: state.error }, state.error),
+          !stack && search,
+          (breeze || (vista && listOpen && !searchOpen)) && heading,
+          listOpen && h(SongList, { player, list, currentKey: track && player.keyOf(track), playing, resultsMode, thumbnails: !breeze, message }))
         : h('button', {
           type: 'button', className: 'acw-float-btn',
           title: '展开音影院悬浮播放器（按住可拖动）', 'aria-label': '展开音影院悬浮播放器', 'aria-expanded': false,
@@ -368,6 +471,8 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
           });
         };
         clampIntoView();
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(clampIntoView) : null;
+        if (rootRef.current) observer?.observe(rootRef.current);
         window.addEventListener('resize', clampIntoView);
         return () => window.removeEventListener('resize', clampIntoView);
       }, [visible]);

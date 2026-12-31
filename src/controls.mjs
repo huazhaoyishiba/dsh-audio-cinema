@@ -505,7 +505,7 @@ export function SourceImport({ Icon, film = false, busy, onSubmit }) {
 
 /** 切换媒体类型前的确认弹框：默认聚焦「取消」，Esc / 点击遮罩取消，Tab 在两个按钮间循环。 */
 export function ConfirmDialog({
-  open, title, message, confirmText = '切换', cancelText = '取消', onConfirm, onCancel,
+  open, title, message, media, confirmText = '切换', cancelText = '取消', onConfirm, onCancel,
 }) {
   const dialogRef = useReactRef(null);
   const cancelRef = useReactRef(null);
@@ -548,15 +548,16 @@ export function ConfirmDialog({
     h('div', { className: 'ac-confirm-backdrop', 'aria-hidden': 'true', onClick: () => onCancel?.() }),
     h('section', {
       ref: dialogRef, className: 'ac-confirm-dialog', role: 'alertdialog', 'aria-modal': 'true',
-      'aria-labelledby': 'ac-confirm-title', 'aria-describedby': 'ac-confirm-desc', tabIndex: -1,
+      'aria-labelledby': 'ac-confirm-title', 'aria-describedby': media ? 'ac-confirm-desc ac-confirm-media' : 'ac-confirm-desc', tabIndex: -1,
     },
-    h('div', { className: 'ac-confirm-head' },
-      h('span', { className: 'ac-confirm-mark', 'aria-hidden': 'true' },
-        h('svg', { viewBox: '0 0 24 24', width: 20, height: 20, fill: 'currentColor' },
-          h('path', { d: 'M8 5.2v13.6a.8.8 0 0 0 1.22.68l10.6-6.8a.8.8 0 0 0 0-1.36L9.22 4.52A.8.8 0 0 0 8 5.2z' }))),
-      h('div', { className: 'ac-confirm-copy' },
-        h('h2', { id: 'ac-confirm-title', className: 'ac-confirm-title' }, title),
-        h('p', { id: 'ac-confirm-desc', className: 'ac-confirm-message' }, message))),
+    h('h2', { id: 'ac-confirm-title', className: 'ac-confirm-title' }, title),
+    h('p', { id: 'ac-confirm-desc', className: 'ac-confirm-message' }, message),
+    media && h('div', { id: 'ac-confirm-media', className: 'ac-confirm-media' },
+      h('div', { className: 'ac-confirm-art', 'aria-hidden': true }, media.artwork),
+      h('div', { className: 'ac-confirm-info' },
+        h('strong', { title: media.name }, media.name),
+        media.subtitle && h('span', { title: media.subtitle }, media.subtitle)),
+      h('span', { className: 'ac-confirm-wave', 'aria-hidden': true }, h('i'), h('i'), h('i'), h('i'))),
     h('div', { className: 'ac-confirm-actions' },
       h('button', { ref: cancelRef, type: 'button', className: 'ac-confirm-btn', onClick: () => onCancel?.() }, cancelText),
       h('button', { ref: confirmRef, type: 'button', className: 'ac-confirm-btn is-primary', onClick: () => onConfirm?.() }, confirmText))));

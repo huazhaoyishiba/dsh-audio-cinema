@@ -467,7 +467,10 @@ uiTest('影视播放（desktop）：快速选集只播最后一次，关闭/切�
     await page.waitForTimeout(150);
     await page.locator('.af-stage-switch').click();
     await page.waitForSelector('.ac-confirm-dialog');
-    await page.locator('.ac-confirm-dialog .ac-confirm-btn.is-primary').click();
+    assert.equal(await page.locator('.ac-confirm-title').textContent(), '切换到音乐？');
+    assert.equal(await page.locator('.ac-confirm-info strong').textContent(), '测试影片');
+    assert.equal(await page.locator('.ac-confirm-info span').textContent(), '第2集');
+    await page.getByRole('button', { name: '停止并切换' }).click();
     await page.waitForSelector('.af-root', { state: 'detached' });
     await page.waitForSelector('.ac-root');
     assert.equal(await page.locator('.af-video').count(), 0, '切回音乐后视频元素卸载');
@@ -665,6 +668,108 @@ uiTest('播放交互（desktop）：切换工作区不重启音频、不累积�
     assert.equal(disposed.elements, 0);
     assert.deepEqual(errors.map((error) => error.message), []);
     t.diagnostic('切换工作区 5 轮：audio 元素 1 个、监听器数量不变、返回后继续播放；卸载后停止并移除');
+  } finally {
+    await context.close();
+  }
+});
+
+uiTest('悬浮播放器三种样式切换保留音频、进度和搜索，记住样式并适配小窗口', async () => {
+  const trackCover = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#cd6680"/></svg>');
+  const { context, page, errors } = await openUiPage(browser, reactBundle, { harnessOptions: { trackCover } });
+  try {
+    await page.evaluate(() => {
+      // about:blank 没有持久化存储，给浮窗提供内存替身。
+      const data = new Map();
+      Object.defineProperty(window, 'localStorage', { value: {
+        getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key),
+      } });
+      window.__harness.mountMain();
+      window.__harness.renderOverlays();
+    });
+    await playFirstTrack(page);
+    await page.evaluate(() => {
+      window.__audioBeforeStyle = document.querySelector('audio');
+      window.__audioBeforeStyle.currentTime = 5;
+      window.__harness.setActivePanel('other');
+    });
+    await page.locator('.acw-float-btn').click();
+    const select = page.locator('.acw-style select');
+    assert.equal(await select.inputValue(), 'breeze');
+    await page.locator('.acw-controls [aria-label="调节音量"]').click();
+    await page.locator('.acw-volume-pop input').press('End');
+    await page.locator('.acw-volume-pop input').press('Escape');
+    assert.equal(await page.locator('.acw-volume-pop').count(), 0);
+    await page.locator('.acw-search-input').fill('两难');
+    await page.waitForFunction(() => document.querySelectorAll('.acw-row').length === 2);
+    for (const layout of ['stack', 'vista', 'breeze', 'stack']) {
+      await select.selectOption(layout);
+      await page.waitForSelector('.acw-' + layout);
+      assert.equal(await page.locator('.acw-search-input').inputValue(), '两难');
+      assert.equal(await page.locator('.acw-row').count(), 2);
+      assert.equal(await page.evaluate(() => {
+        const audio = document.querySelector('audio');
+        return audio === window.__audioBeforeStyle && audio.currentTime >= 5 && !audio.paused;
+      }), true);
+    }
+    await page.locator('.acw-cancel').click();
+    assert.equal(await page.locator('.acw-row').count(), 120);
+    assert.equal(await page.locator('.acw-list').evaluate(el => el.clientHeight), 288);
+    await select.selectOption('vista');
+    await page.waitForFunction(() => document.querySelector('.acw-art img')?.naturalWidth === 80);
+    assert.equal(await page.locator('.acw-list').count(), 0);
+    await page.setViewportSize({ width: 320, height: 380 });
+    await page.evaluate(() => document.body.setAttribute('data-ds-dark-theme', ''));
+    await page.locator('.acw-controls [aria-label="播放队列"]').click();
+    await page.waitForSelector('.acw-list');
+    await page.waitForFunction(() => {
+      const box = document.querySelector('.acw-card').getBoundingClientRect();
+      return box.x >= 8 && box.y >= 8 && box.right <= innerWidth - 8 && box.bottom <= innerHeight - 8;
+    });
+    await page.locator('.acw-row').nth(1).click();
+    await page.waitForFunction(() => document.querySelector('.acw-title')?.textContent === '歌单5000 曲目2');
+    assert.equal(await page.locator('.acw-art img').count(), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem('audio-cinema.workspace-player-style')), 'vista');
+    await page.evaluate(async () => {
+      window.__harness.dispose();
+      await window.__installCinemaHarness();
+      window.__harness.mountMain();
+      window.__harness.setActivePanel('other');
+    });
+    await page.locator('.acw-float-btn').click();
+    assert.equal(await select.inputValue(), 'vista');
+    assert.deepEqual(errors.map(e => e.message), []);
+  } finally {
+    await context.close();
+  }
+});
+
+uiTest('播放中切换到影视：长曲名适配窄屏，取消继续播放，确认才暂停', async () => {
+  const trackTitle = '一首很长的测试歌曲'.repeat(10);
+  const { context, page, errors } = await openUiPage(browser, reactBundle, {
+    harnessOptions: { trackTitle, trackArtist: '测试歌手', trackCover: 'data:image/png,invalid' },
+  });
+  try {
+    await page.evaluate(() => window.__harness.mountMain());
+    await playFirstTrack(page);
+    const open = page.locator('.ac-toolbar button[data-nav="film"]');
+    await open.click();
+    await page.waitForSelector('.ac-confirm-dialog .ac-cover-fallback');
+    await page.waitForFunction(() => document.activeElement.textContent === '继续听歌');
+    assert.equal(await page.locator('.ac-confirm-info strong').textContent(), trackTitle);
+    assert.equal(await page.locator('.ac-confirm-info span').textContent(), '测试歌手');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), '暂停并切换');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.ac-confirm-dialog', { state: 'detached' });
+    assert.equal(await page.locator('audio').evaluate(el => el.paused), false);
+    await open.click();
+    await page.setViewportSize({ width: 320, height: 520 });
+    await page.evaluate(() => document.body.setAttribute('data-ds-dark-theme', ''));
+    assert.equal(await page.locator('.ac-confirm-dialog').evaluate(el => el.scrollWidth === el.clientWidth), true);
+    await page.getByRole('button', { name: '暂停并切换' }).click();
+    await page.waitForSelector('.af-root');
+    assert.equal(await page.locator('audio').evaluate(el => el.paused), true);
+    assert.deepEqual(errors, []);
   } finally {
     await context.close();
   }

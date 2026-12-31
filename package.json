@@ -1,6 +1,6 @@
 {
   "name": "dsh-audio-cinema",
-  "version": "0.5.52",
+  "version": "0.5.54",
   "description": "音影院：DeepSeek Harness 原生音乐 + 影视插件。落雪音乐风格界面并兼容 LX 自定义源脚本，zyfun 风格影视站点源（兼容完整备份 tbl_site 与 T0 XML / T1 JSON 适配器），支持搜索、在线播放、歌词、直链与 HLS 线路。",
   "keywords": ["dsh-plugin", "deepseek-harness", "music", "film", "movie", "player", "lx-music", "zyfun", "hls", "audio-cinema"],
   "type": "module",

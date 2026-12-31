@@ -1,7 +1,7 @@
 // 音乐界面根组件：MusicShell 负责导航与视图切换，CinemaApp 负责影视懒挂载与共用设置。
 import * as React from 'react';
 import * as Controls from 'controls';
-import { Icon, usePlayerTick } from './music-ui/shared.mjs';
+import { Icon, TrackCover, usePlayerTick } from './music-ui/shared.mjs';
 import { SearchView, FavoritesView, HistoryView, QueuePanel, MusicImport, ImportModal } from './music-ui/views.mjs';
 import { PlayBar, LyricsOverlay } from './music-ui/playbar.mjs';
 import { SettingsPanel } from './music-ui/settings.mjs';
@@ -107,10 +107,6 @@ function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
   const confirmSwitchToFilm = () => { setPendingSwitch(false); setFilmOpen(true); };
   const cancelSwitch = () => setPendingSwitch(false);
   const switchingTrack = pendingSwitch && player && typeof player.currentTrack === 'function' ? player.currentTrack() : null;
-  const switchingTitle = switchingTrack && switchingTrack.title ? switchingTrack.title : '';
-  const switchToFilmMessage = switchingTitle
-    ? `歌曲《${switchingTitle}》正在播放，切换到影视后将暂停播放，是否切换？`
-    : '有歌曲正在播放，切换到影视后将暂停播放，是否切换？';
   const renderSettings = (film) => h(SettingsPanel, {
     onClose: closeSettings, player, rpc, version, floatingReturnEnabled, onFloatingReturnChange,
     pane: settingsPane, onPaneChange: setSettingsPane, film,
@@ -125,8 +121,12 @@ function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
       onOpenSettings: openSettings, onMusic: () => { closeSettings(); setFilmOpen(false); },
     }) : null,
     h(Controls.ConfirmDialog, {
-      open: pendingSwitch, title: '音乐正在播放', message: switchToFilmMessage,
-      confirmText: '切换', cancelText: '取消',
+      open: pendingSwitch, title: '切换到影视？', message: '当前歌曲将暂停，回来后可以继续听。',
+      media: switchingTrack && {
+        name: switchingTrack.title || '当前歌曲', subtitle: switchingTrack.artist,
+        artwork: h(TrackCover, { track: switchingTrack }),
+      },
+      confirmText: '暂停并切换', cancelText: '继续听歌',
       onConfirm: confirmSwitchToFilm, onCancel: cancelSwitch,
     }),
     h(Controls.MessageStack),

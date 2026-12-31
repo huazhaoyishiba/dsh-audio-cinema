@@ -223,6 +223,9 @@
         if (provider !== 'kw') return { ok: false, error: { message: `平台暂不支持分类歌单：${provider}` } };
         const tracks = [];
         for (let i = 0; i < 120; i += 1) tracks.push(makeTrack(input.id, i, provider));
+        if (options.trackTitle) tracks[0].title = options.trackTitle;
+        if (options.trackArtist) tracks[0].artist = options.trackArtist;
+        if (options.trackCover) tracks[0].cover = options.trackCover;
         return { ok: true, value: { tracks, page: 1, hasMore: false } };
       },
       resolve: async (input) => {
