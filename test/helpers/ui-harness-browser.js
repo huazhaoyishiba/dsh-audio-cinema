@@ -271,7 +271,13 @@
         }
         return { ok: true, value: {
           keyword: input.keyword, scope: input.scope, total: 1, page: input.page || 1, hasMore: false,
-          groups: [{ siteId: 'site-a', siteName: '测试站点', ok: true, hasMore: false, page: 1, items: makeFilmItems() }],
+          groups: [
+            { siteId: 'site-a', siteName: '测试站点', ok: true, hasMore: false, page: 1, items: makeFilmItems() },
+            ...(input.scope === 'all' ? [
+              { siteId: 'site-b', ok: false, error: '无效 JSON', items: [] },
+              { siteId: 'site-c', ok: true, items: [] },
+            ] : []),
+          ],
         } };
       },
       filmHome: async input => {

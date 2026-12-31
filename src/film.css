@@ -73,7 +73,6 @@
 .af-badge.is-gold { background: rgba(242, 185, 92, .14); color: #875a15; border-color: rgba(242, 185, 92, .3); }
 .af-badge.is-red { background: rgba(255, 122, 107, .12); color: var(--af-danger); border-color: rgba(255, 122, 107, .3); }
 .af-badge.is-dim { color: var(--af-sub); }
-.af-group-error { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-radius: 12px; background: rgba(255, 122, 107, .07); border: 1px solid rgba(255, 122, 107, .2); color: var(--af-danger); font-size: 12.5px; word-break: break-word; }
 .af-group-empty { padding: 6px 2px 12px; color: var(--af-sub); font-size: 12.5px; }
 .af-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 20px 16px; }
 .af-card { display: flex; flex-direction: column; align-items: stretch; text-align: left; padding: 0; border: none; background: transparent; cursor: pointer; min-width: 0; border-radius: 12px; }
@@ -137,7 +136,7 @@
 .af-lines-head { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--af-text); flex-wrap: wrap; }
 .af-lines-head > .af-icon { color: var(--af-accent-bright); }
 .af-lines-row { display: flex; min-width: 0; flex: 1 1 140px; flex-wrap: wrap; gap: 8px; }
-.af-line-chip { max-width: 100%; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--af-line); background: var(--ac-field); color: #475569; font-size: 12.5px; cursor: pointer; transition: background .16s ease, border-color .16s ease, color .16s ease; }
+.af-line-chip { max-width: 100%; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: 9px; border: 1px solid var(--af-line); background: var(--ac-field); color: #475569; font-size: 12px; cursor: pointer; transition: background .16s ease, border-color .16s ease, color .16s ease; }
 .af-line-chip:hover { border-color: rgba(99,160,255, .45); color: var(--af-text); }
 .af-line-chip.is-active { background: var(--af-accent-soft); border-color: rgba(99,160,255, .55); color: var(--ac-primary-deep); font-weight: 600; }
 .af-sub-label { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--af-sub); }

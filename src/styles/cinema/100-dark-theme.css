@@ -126,7 +126,6 @@ body[data-ds-dark-theme] .af-site.is-current { background: #1b2331; border-color
 body[data-ds-dark-theme] .af-site.is-current .is-gold { background: rgba(91, 145, 255, .16); border-color: #3d5376; color: #9bc0ff; }
 body[data-ds-dark-theme] .af-nowbar { background: rgba(22, 27, 36, .94); border-color: #2b3444; box-shadow: 0 10px 24px rgba(0, 0, 0, .35); }
 body[data-ds-dark-theme] .af-home-error { background: rgba(191, 75, 60, .14); border-color: rgba(191, 75, 60, .35); color: #ff9d8f; }
-body[data-ds-dark-theme] .af-search-result .af-group-error { color: #ff9d8f; }
 
 /* 深色主题补充：基础列表、状态与各变体保持层级 */
 body[data-ds-dark-theme] .ac-row { color: var(--ac-text); }

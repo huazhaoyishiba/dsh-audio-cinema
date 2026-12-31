@@ -864,6 +864,7 @@ uiTest('影视切换搜索范围后忽略迟到的旧结果，并从第一页开
     assert.equal(await input.inputValue(), '测试');
     await input.press('Enter');
     await page.waitForSelector('.af-search-result .af-card');
+    assert.equal(await page.locator('.af-search-result .af-group').count(), 1, '隐藏失败和无结果的站点');
     const requests = await page.evaluate(() => window.__harness.calls
       .filter(([name]) => name === 'filmSearch').map(([, data]) => [data.scope, data.page]));
     assert.deepEqual(requests, [['site', 1], ['all', 1]]);
