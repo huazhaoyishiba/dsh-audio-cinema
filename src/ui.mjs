@@ -1,5 +1,7 @@
 // 音乐界面根组件：MusicShell 负责导航与视图切换，CinemaApp 负责影视懒挂载与共用设置。
+import { useScroll } from './session/scroll.mjs';
 import * as React from 'react';
+import { FilmApp } from './film-ui.mjs';
 import * as Controls from 'controls';
 import { Icon, TrackCover, usePlayerTick } from './music-ui/shared.mjs';
 import { SearchView, FavoritesView, HistoryView, QueuePanel, MusicImport, ImportModal } from './music-ui/views.mjs';
@@ -8,24 +10,29 @@ import { SettingsPanel } from './music-ui/settings.mjs';
 
 const h = React.createElement;
 
-function MusicShell({ player, rpc, onOpenFilm, settingsOpen, onOpenSettings }) {
+function MusicShell({ player, rpc, session, onOpenFilm, settingsOpen, onOpenSettings }) {
   const state = usePlayerTick(player);
   const snapshot = state.snapshot;
   const active = snapshot?.sources.find((item) => item.id === snapshot.activeSourceId);
   const providers = active?.providers ?? [];
   const view = state.view === 'sources' ? 'search' : state.view;
-  const viewRef = React.useRef(null);
-  React.useEffect(() => { if (viewRef.current) viewRef.current.scrollTop = 0; }, [view]);
+  const [revision, refresh] = React.useReducer(n => n + 1, 0);
+  React.useEffect(() => { if (view === 'search') player.refreshSearch(); }, [view, player]);
+  const scroll = useScroll(session, 'music:' + JSON.stringify([active?.id, state.provider, view, state.resultKeyword]), !!snapshot && (!state.searching || state.result.length > 0));
+  const refreshList = () => {
+    if (state.keyword.trim()) player.search();
+    else { session.clear('music:list:'); refresh(); }
+  };
   let viewNode;
   if (view === 'favorites') viewNode = h(FavoritesView, { player });
   else if (view === 'history') viewNode = h(HistoryView, { player });
   // 没有音源时，导入引导是搜索页的空态；打开设置后收起，避免管理面板背后残留另一份导入表单。
   else if (snapshot && !snapshot.sources.length) viewNode = settingsOpen ? null : h(MusicImport, { player });
-  else viewNode = h(SearchView, { player, rpc });
+  else viewNode = h(SearchView, { key: revision, player, rpc, session });
   return h(React.Fragment, null,
     h('section', { className: 'ac-main', hidden: state.lyricsOpen },
       h(Controls.Toolbar, {
-        Icon, view, onView: player.setView, onSwitch: onOpenFilm, settingsOpen, onOpenSettings,
+        Icon, view, onRefresh: session && view === 'search' && active ? refreshList : null, onView: player.setView, onSwitch: onOpenFilm, settingsOpen, onOpenSettings,
         sourceName: active?.name, query: state.keyword, searching: state.searching,
         onQuery: (value, meta = {}) => {
           if (String(value ?? '').trim()) player.setView('search');
@@ -34,7 +41,7 @@ function MusicShell({ player, rpc, onOpenFilm, settingsOpen, onOpenSettings }) {
         onSearch: () => { player.setView('search'); player.search(); },
         scopes: providers, scope: state.provider, onScope: player.setProvider,
       }),
-      h('main', { className: 'ac-view', 'data-view': view, ref: viewRef }, viewNode),
+      h('main', { className: 'ac-view', 'data-view': view, ...scroll }, viewNode),
       !state.lyricsOpen && h(PlayBar, { player })),
     state.lyricsOpen && h(LyricsOverlay, { player }),
     h(QueuePanel, { player }),
@@ -43,9 +50,10 @@ function MusicShell({ player, rpc, onOpenFilm, settingsOpen, onOpenSettings }) {
 }
 
 /** 歌单/影视共用的根组件：影视懒挂载，切过去时暂停音乐；回到音乐时影视组件卸载并清理播放器。 */
-function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
+function CinemaApp({ player, rpc, Hls, version = 'dev', prefs, session }) {
   usePlayerTick(player);
-  const [filmOpen, setFilmOpen] = React.useState(false);
+  const [filmOpen, setFilmOpen] = React.useState(session?.pref('surface') === 'film' && player.state.status !== 'playing');
+  React.useEffect(() => { session?.remember('surface', filmOpen ? 'film' : 'music'); }, [filmOpen, session]);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [settingsPane, setSettingsPane] = React.useState('settings');
   const [pendingSwitch, setPendingSwitch] = React.useState(false);
@@ -116,12 +124,12 @@ function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
     pane: settingsPane, onPaneChange: setSettingsPane, film,
   });
   return h('div', { className: 'ac-root', ref: rootRef, 'data-version': version || 'dev', 'data-surface': filmOpen ? 'film' : 'music' },
-    h('div', { className: 'ac-shell', tabIndex: -1, hidden: filmOpen }, h(MusicShell, {
-      player, rpc, onOpenFilm: requestOpenFilm,
+    h('div', { className: 'ac-shell', tabIndex: -1, hidden: filmOpen }, !filmOpen && h(MusicShell, {
+      player, rpc, session, onOpenFilm: requestOpenFilm,
       settingsOpen, onOpenSettings: openSettings,
     })),
-    filmOpen || settingsOpen ? h(FilmUI.FilmApp, {
-      rpc, Hls, version, filmOpen, settingsOpen, settingsPane, renderSettings,
+    filmOpen || settingsOpen ? h(FilmApp, {
+      rpc, Hls, session, version, filmOpen, settingsOpen, settingsPane, renderSettings,
       onOpenSettings: openSettings, onMusic: () => { closeSettings(); setFilmOpen(false); },
     }) : null,
     h(Controls.ConfirmDialog, {

@@ -197,6 +197,9 @@
       },
       playlists: async (input) => {
         calls.push(['playlists', input]);
+        if (options.failPlaylistRefresh && calls.filter(([name]) => name === 'playlists').length === 2) {
+          return { ok: false, error: { message: '刷新时临时离线' } };
+        }
         const provider = input.provider || 'kw';
         if (provider !== 'kw') return { ok: false, error: { message: `平台暂不支持分类歌单：${provider}` } };
         const page = Math.max(1, Math.round(Number(input.page) || 1));
@@ -257,26 +260,38 @@
         return { ok: true, value: { state: clone(filmSnapshot), info: '' } };
       },
       filmExportSites: async () => ({ ok: true, value: { sites: clone(filmSnapshot.sources) } }),
-      filmSearch: async (input) => ({
-        ok: true,
-        value: {
-          keyword: input.keyword, total: 1, page: input.page || 1, hasMore: false,
+      filmSearch: async (input) => {
+        calls.push(['filmSearch', input]);
+        if (options.holdSiteSearch && input.scope === 'site') {
+          await new Promise((resolve) => { window.__releaseFilmSearch = resolve; });
+        }
+        return { ok: true, value: {
+          keyword: input.keyword, scope: input.scope, total: 1, page: input.page || 1, hasMore: false,
           groups: [{ siteId: 'site-a', siteName: '测试站点', ok: true, hasMore: false, page: 1, items: makeFilmItems() }],
-        },
-      }),
-      filmHome: async () => ({
-        ok: true,
-        value: {
-          siteId: 'site-a', siteName: '测试站点',
-          categories: [{ id: '1', name: '电影', parent: '0' }],
-          items: makeFilmItems(), page: 1, hasMore: false, total: 1,
-        },
-      }),
-      filmBrowse: async () => ({
-        ok: true,
-        value: { siteId: 'site-a', siteName: '测试站点', items: makeFilmItems(), page: 1, hasMore: false, total: 1 },
-      }),
-      filmDetail: async () => ({ ok: true, value: makeFilmDetail() }),
+        } };
+      },
+      filmHome: async input => {
+        calls.push(['filmHome', input]);
+        return {
+          ok: true,
+          value: {
+            siteId: 'site-a', siteName: '测试站点',
+            categories: [{ id: '1', name: '电影', parent: '0' }],
+            items: makeFilmItems(), page: 1, hasMore: false, total: 1,
+          },
+        };
+      },
+      filmBrowse: async input => {
+        calls.push(['filmBrowse', input]);
+        return {
+          ok: true,
+          value: { siteId: 'site-a', siteName: '测试站点', items: makeFilmItems(), page: 1, hasMore: false, total: 1 },
+        };
+      },
+      filmDetail: async input => {
+        calls.push(['filmDetail', input]);
+        return { ok: true, value: makeFilmDetail() };
+      },
       filmPlay: async (input) => {
         const delay = filmPlayDelays[filmPlayCursor] || 0;
         filmPlayCursor += 1;

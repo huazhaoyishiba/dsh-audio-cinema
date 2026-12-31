@@ -7,10 +7,10 @@
 ```
 浏览器侧（lib/client.js，单文件 bundle，挂载到 DSH main 面板）
    ├─ 入口壳：client.cjs（插件作用域内共享 <audio>/player；CinemaPanel React 根；uiPrefs；槽位与样式注册）
-   ├─ 工作区浮层：workspace-widgets.mjs（FloatingReturn 悬浮播放器、FloatingLyrics 悬浮歌词、图标）
+   ├─ 工作区浮层：workspace-widgets.mjs、widgets/（FloatingReturn 悬浮播放器、FloatingLyrics 悬浮歌词、图标）
    ├─ 共用控件：controls.mjs（Toolbar、自绘 Select、SourceImport、ConfirmDialog、OpenSourceCredits）
    ├─ 音乐 UI：ui.mjs + music-ui/{shared,playlist,views,playbar,settings}.mjs（React，歌单 / 搜索 / 收藏历史 / 播放条歌词 / 设置）
-   ├─ 影视 UI：film-ui.mjs（React，首页分类 / 搜索 / 详情 / 自定义视频控制条 / 设置内嵌站点管理，内联 hls.js）
+   ├─ 影视 UI：film-ui.mjs、film-ui/（React，首页分类 / 搜索 / 详情 / 自定义视频控制条 / 设置内嵌站点管理，内联 hls.js）
    ├─ 影视播放控制：film-player.mjs（请求序号、HLS 实例、线路切换、断点续播、历史进度与资源释放）
    └─ 播放控制：player.mjs（<audio>、队列、解析、自动搜索、歌词与队列持久化；框架无关）
           │  ctx.remote.cinema.*   （dsh-typert-protocol / remotes）
@@ -19,7 +19,7 @@ Host 侧（src/host.mjs，cordis 插件入口）
    ├─ 音乐引擎 engine.mjs、source-schema.mjs、template.mjs、upstream.mjs
    │    └─ music/{lx-runtime,lx-worker,lx-sdk,lx-media,lx-playback}.mjs
    │       （落雪 Worker 运行时、五平台搜索、封面/歌词、同曲换源与播放缓存）
-   ├─ 影视引擎 film/engine.mjs、film/adapters/{t0-xml,t1-json}.mjs、film/cms.mjs、film/m3u8.mjs
+   ├─ 影视引擎 film/engine.mjs、film/sites.mjs、film/media-proxy.mjs、film/adapters/{t0-xml,t1-json}.mjs、film/cms.mjs、film/m3u8.mjs
    ├─ 持久化：dsh-storage-domain 两个域（音乐 audio_cinema / 影视 audio_cinema_film）
    └─ 媒体代理：ctx.webServer 注册
          /audio-cinema/stream/*       音乐流（随机票据，转发 Range 与媒体请求头）
@@ -56,6 +56,7 @@ src/
   film-player.mjs       影视播放控制器（播放请求序号、HLS、线路切换、断点续播、资源释放）
   controls.mjs          共用工具栏、自绘下拉、导入表单、确认框、开源致谢（ES 模块，esbuild 打包）
   workspace-widgets.mjs 悬浮播放器与悬浮歌词（ES 模块，复用插件作用域内唯一播放器）
+  session/              插件会话内的页面缓存、并发请求复用、偏好与滚动恢复
   ui.mjs                音乐界面根组件（CinemaApp / MusicShell，编排 music-ui 组件）
   music-ui/
     shared.mjs          图标、时间格式、列表行、基础状态与播放器订阅 hook
@@ -116,7 +117,9 @@ node scripts/host-smoke.mjs   # Host 冒烟测试（需本机 DSH runtime 可解
 ```
 
 - `npm test` 已包含 `test/ui-playback.test.mjs`；本机缺少 Chromium 时该组用例会自动跳过，可先执行 `npx playwright-core install chromium`。浏览器用例只依赖内存 mock，不访问第三方服务。
-- `controls.mjs`、`player.mjs`、`ui.mjs` 和 `workspace-widgets.mjs` 由 esbuild 打包，`protocol.mjs`、`film-player.mjs`、`film-ui.mjs` 仍由 `moduleBody` 内联。宿主只提供一份 React。
+- 客户端由 esbuild 从 `src/client.cjs` 统一打包，React 由宿主提供。音乐和影视共用时间格式与基础图标。
+- `client.cjs` 为每个插件实例创建一个会话。页面卸载时释放视频资源，保留列表、分页、搜索和返回路径。缓存最多 24 项，滚动位置最多 96 处。搜索、列表和详情分别在 5、10、15 分钟后过期，返回页面时先显示原内容并尝试更新。多页列表只更新首页中匹配的行，手动刷新可重新获取列表。
+- 桌面本地偏好保留音乐或影视模式、平台、分类、布局与排序。音乐续播进度按曲目记录，用户主动播放才恢复。搜索词、详情、列表结果和滚动位置不写入偏好。站点或音源变更后清理对应会话数据。
 - 音乐播放器统一维护搜索和影视切换期间的暂停状态，浮窗只管理展示偏好。宿主和播放器通过 `track-key.mjs` 判断歌曲身份，独立 JSON 音源按来源区分，LX 脚本按平台共享曲库。
 - 影视适配器的 `homeSite` 从同一次响应提取分类和首页。每个播放会话最多登记 8192 个不同的 HLS 资源，超限时拒绝新清单，保留已发放的地址。
 - 排查桌面端升级后音乐和影视接口同时返回 404 时，将 `DSH_RUNTIME` 设为解包后的宿主运行时目录，`DSH_PROFILE_DEPS` 设为桌面配置目录（如 `$HOME/.dsh/profiles/desktop`），再运行 `node scripts/host-smoke.mjs`。这样可验证宿主与插件实际使用的不同版本依赖。测试使用独立存储，不改动桌面数据。

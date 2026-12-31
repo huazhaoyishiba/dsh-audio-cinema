@@ -138,6 +138,10 @@ export async function openUiPage(browser, reactBundle, { viewport = { width: 128
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error));
+  if (harnessOptions.storageOrigin) {
+    await page.route('https://cinema.test/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+    await page.goto('https://cinema.test/');
+  }
   await page.setContent('<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}</style></head><body></body></html>');
   await page.evaluate(PERF_INIT);
   await page.addScriptTag({ content: reactBundle });
@@ -150,7 +154,7 @@ export async function openUiPage(browser, reactBundle, { viewport = { width: 128
 
 export async function playFirstTrack(page, { openLyrics = false } = {}) {
   await page.waitForSelector('.ac-playlist-row, .ac-playlist-card');
-  await page.locator('.ac-playlist-row').first().click();
+  await page.locator('.ac-playlist-row, .ac-playlist-card').first().click();
   await page.waitForSelector('.ac-playlist-detail .ac-row');
   await page.locator('.ac-playlist-detail .ac-row').first().click();
   await page.waitForFunction(() => {

@@ -4,7 +4,10 @@ import { fileURLToPath } from 'node:url';
 
 export async function loadUiModule() {
   const bundled = await build({
-    entryPoints: [fileURLToPath(new URL('../../src/ui.mjs', import.meta.url))],
+    stdin: {
+      contents: "export { CinemaApp } from './ui.mjs'; export * as FilmUI from './film-ui.mjs'; export { FilmStage } from './film-ui/stage.mjs';",
+      resolveDir: fileURLToPath(new URL('../../src/', import.meta.url)),
+    },
     bundle: true,
     write: false,
     format: 'cjs',

@@ -6,7 +6,7 @@ import { PlaylistHome } from './playlist.mjs';
 
 const h = React.createElement;
 
-function SearchView({ player, rpc }) {
+function SearchView({ player, rpc, session }) {
   const state = player.state;
   const snapshot = state.snapshot;
   if (!snapshot) {
@@ -31,7 +31,7 @@ function SearchView({ player, rpc }) {
       }, '切换到' + (playlistProvider?.name || playlistCapability.id) + '浏览歌单'),
     });
     return h(PlaylistHome, {
-      key: `${active.id}:${playlistCapability.id}`, player, rpc,
+      key: `${active.id}:${active.importedAt}:${playlistCapability.id}`, player, rpc, session,
       capability: { ...playlistCapability.playlists, id: playlistCapability.id },
     });
   }

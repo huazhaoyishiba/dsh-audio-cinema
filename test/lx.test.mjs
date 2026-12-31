@@ -498,3 +498,30 @@ test('音源保存期间卸载引擎，待提交 Worker 不会重新挂载', asy
   await assert.rejects(pending, /引擎已关闭/);
   assert.equal(manager.instances.size, 0);
 });
+
+test('音源下载期间可写入收藏，导入完成后保留最新状态', { timeout: 5000 }, async (t) => {
+  const started = Promise.withResolvers();
+  const download = Promise.withResolvers();
+  const engine = createCinema({
+    load: () => null, save: () => {},
+    fetchImpl: async () => {
+      started.resolve();
+      await download.promise;
+      return new Response(PLAIN_SCRIPT);
+    },
+  });
+  t.after(() => engine.dispose());
+  const pending = engine.dispatch({ type: 'source.import', input: { url: 'https://demo.test/source.js' } });
+  await started.promise;
+  try {
+    const snap = await engine.dispatch({ type: 'favorite.toggle',
+      track: { id: '1', title: '测试', provider: 'demo', sourceId: 'demo' } });
+    assert.equal(snap.favorites.length, 1);
+    assert.equal(snap.sources.length, 0);
+  } finally {
+    download.resolve();
+  }
+  const imported = await pending;
+  assert.equal(imported.sources.length, 1);
+  assert.equal(imported.favorites[0].title, '测试');
+});

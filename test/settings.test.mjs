@@ -21,11 +21,10 @@ globalThis.React = {
   },
 };
 globalThis.Controls = await loadControlsModule();
-globalThis.FilmPlayer = await import('../src/film-player.mjs');
-globalThis.FilmUI = await import('../src/film-ui.mjs');
-const { CinemaApp } = await loadUiModule();
+const { CinemaApp, FilmUI, FilmStage } = await loadUiModule();
 
 function flatten(node) {
+  if (node?.type === FilmStage) return flatten(FilmStage(node.props));
   if (!node?.children) return [];
   return [node, ...node.children.flatMap(flatten)];
 }

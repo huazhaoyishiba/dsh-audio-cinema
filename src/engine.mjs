@@ -81,7 +81,8 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
   let queue = Promise.resolve();
   let initialized = null;
   let disposed = false;
-  // mutate 串行执行，同一时间只有一批待提交的音源。
+  // 音源操作保持提交顺序，下载和 Worker 初始化不占用状态写队列。
+  let sourceQueue = Promise.resolve();
   let staging = null;
   const lxManager = lx ?? new LxManager({ fetchImpl, requestTimeoutMs: Math.max(timeoutMs, 30000) });
   // 仅当使用真实网络请求时启用直连兜底；测试注入的 fetchImpl 保持原有语义。
@@ -125,24 +126,13 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
     staging.clear();
   }
 
-  function mutate(action, fn) {
+  function mutate(action, fn, workers = new Map()) {
     const run = queue.then(async () => {
       await ensure();
       if (disposed) throw new Error('音乐引擎已关闭');
       const next = structuredClone(state);
-      // 准备阶段只创建候选 Worker。配置保存成功后才替换或移除旧实例。
-      const workers = new Map();
-      staging = workers;
-      try {
-        await fn(next, workers);
-        if (disposed) throw new Error('音乐引擎已关闭');
-        await save(next);
-      } catch (error) {
-        releaseStaging();
-        throw error;
-      } finally {
-        staging = null;
-      }
+      fn(next, workers);
+      await save(next);
       if (disposed) throw new Error('音乐引擎已关闭');
       state = next;
       if (action.type === 'source.import' || action.type === 'source.remove') playback.clear();
@@ -325,19 +315,57 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
     }
   }
 
-  async function applyMusicBackup(next, backup, workers) {
-    let lastId;
-    for (const source of backup.sources) {
-      const config = source.kind === 'config' ? source.config
-        : await prepareLxSource(source.script, source.originUrl, workers, source.id);
-      putSource(next, workers, config, source.origin);
-      lastId = config.id;
+  async function prepareImport(input, workers) {
+    let body;
+    if (input.url) {
+      const text = await upstreamText(fetchImpl, input.url, {
+        timeoutMs: Math.max(timeoutMs, 10000),
+        maxBytes: MAX_BACKUP_BYTES + 1,
+        headers: { Accept: 'application/json, text/plain, */*' },
+      });
+      if (Buffer.byteLength(text, 'utf8') > MAX_BACKUP_BYTES) throw new UpstreamError('导入内容过大（上限 4 MB）');
+      body = text;
+    } else body = input.text;
+    const fetchedBackup = parseMusicBackupText(body);
+    if (fetchedBackup) {
+      const entries = [];
+      for (const source of fetchedBackup.sources) {
+        const config = source.kind === 'config' ? source.config
+          : await prepareLxSource(source.script, source.originUrl, workers, source.id);
+        entries.push({ config, origin: source.origin });
+      }
+      return { entries, activeSourceId: fetchedBackup.activeSourceId };
     }
-    const wanted = backup.activeSourceId && next.sources.some((entry) => entry.config.id === backup.activeSourceId)
-      ? backup.activeSourceId : lastId;
-    next.activeSourceId = wanted;
-    const active = next.sources.find((entry) => entry.config.id === wanted);
-    next.settings.quality = pickQuality(next.settings.quality, active?.config.qualitys ?? []);
+    if (Buffer.byteLength(body, 'utf8') > MAX_CONFIG_BYTES) throw new Error('音源配置过大（上限 512 KB）');
+    const origin = input.url ? { type: 'url', url: input.url } : { type: 'text' };
+    let configs;
+    if (looksLikeLxScript(body)) {
+      configs = [await prepareLxSource(body, input.url || '', workers)];
+    } else {
+      try { configs = parseSourceText(body); } catch (error) { throw new Error(`导入失败：${error.message}`); }
+    }
+    return { entries: configs.map((config) => ({ config, origin })) };
+  }
+
+  async function importSources(action) {
+    const workers = new Map();
+    staging = workers;
+    try {
+      const { entries, activeSourceId } = await prepareImport(action.input, workers);
+      // 在写队列中读取最新状态，保留准备期间的收藏、历史和设置。
+      return await mutate(action, (next) => {
+        for (const { config, origin } of entries) putSource(next, workers, config, origin);
+        const active = next.sources.find(({ config }) => config.id === activeSourceId)?.config
+          ?? entries.at(-1).config;
+        next.activeSourceId = active.id;
+        next.settings.quality = pickQuality(next.settings.quality, active.qualitys);
+      }, workers);
+    } catch (error) {
+      releaseStaging();
+      throw error;
+    } finally {
+      staging = null;
+    }
   }
 
   return {
@@ -354,39 +382,8 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
 
     async dispatch(rawAction) {
       const action = parseAction(rawAction);
-      return mutate(action, async (next, workers) => {
+      const commit = () => mutate(action, (next, workers) => {
         switch (action.type) {
-          case 'source.import': {
-            let body;
-            if (action.input.url) {
-              const text = await upstreamText(fetchImpl, action.input.url, {
-                timeoutMs: Math.max(timeoutMs, 10000),
-                maxBytes: MAX_BACKUP_BYTES + 1,
-                headers: { Accept: 'application/json, text/plain, */*' },
-              });
-              if (Buffer.byteLength(text, 'utf8') > MAX_BACKUP_BYTES) throw new UpstreamError('导入内容过大（上限 4 MB）');
-              body = text;
-            } else body = action.input.text;
-            const fetchedBackup = parseMusicBackupText(body);
-            if (fetchedBackup) {
-              await applyMusicBackup(next, fetchedBackup, workers);
-              return;
-            }
-            if (Buffer.byteLength(body, 'utf8') > MAX_CONFIG_BYTES) throw new Error('音源配置过大（上限 512 KB）');
-            const origin = action.input.url ? { type: 'url', url: action.input.url } : { type: 'text' };
-            let configs;
-            if (looksLikeLxScript(body)) {
-              configs = [await prepareLxSource(body, action.input.url || '', workers)];
-            } else {
-              try { configs = parseSourceText(body); } catch (error) { throw new Error(`导入失败：${error.message}`); }
-            }
-            for (const config of configs) putSource(next, workers, config, origin);
-            // 导入即启用：把最后导入的音源设为当前音源。
-            const imported = configs[configs.length - 1];
-            next.activeSourceId = imported.id;
-            next.settings.quality = pickQuality(next.settings.quality, imported.qualitys);
-            return;
-          }
           case 'source.remove': {
             const entry = entryOf(next, action.id);
             if (entry.config.kind === 'lx') workers.set(action.id, null);
@@ -441,6 +438,13 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
             return;
         }
       });
+      if (!action.type.startsWith('source.')) return commit();
+      const run = sourceQueue.then(() => {
+        if (disposed) throw new Error('音乐引擎已关闭');
+        return action.type === 'source.import' ? importSources(action) : commit();
+      });
+      sourceQueue = run.catch(() => {});
+      return run;
     },
 
     async playlists(raw) {

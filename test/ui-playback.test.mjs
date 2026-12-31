@@ -52,13 +52,13 @@ for (const viewport of VIEWPORTS) {
     const { context, page, errors } = await openUiPage(browser, reactBundle, { viewport });
     try {
       await page.evaluate(() => window.__harness.mountMain());
-      await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-row').length === 80);
+      await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-card').length === 80);
 
       await page.locator('.ac-genre-trigger').click();
       await page.locator('.ac-genre-popup .ac-genre').filter({ hasText: /^情歌$/ }).first().click();
       await page.waitForFunction(() => document.querySelector('.ac-genre-trigger')?.textContent.includes('情歌')
-        && document.querySelectorAll('.ac-playlist-row').length === 80);
-      await page.locator('.ac-layout-switch button[aria-label="卡片视图"]').click();
+        && document.querySelectorAll('.ac-playlist-card').length === 80);
+      assert.equal(await page.locator('.ac-layout-switch button[aria-label="卡片视图"]').getAttribute('aria-pressed'), 'true');
       await page.waitForSelector('.ac-catalog-grid');
 
       const catalogScroll = await page.evaluate(async () => {
@@ -170,7 +170,7 @@ for (const viewport of VIEWPORTS) {
     const { context, page, errors } = await openUiPage(browser, reactBundle, { viewport });
     try {
       await page.evaluate(() => window.__harness.mountMain());
-      await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-row').length === 80);
+      await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-card').length === 80);
       const light = await page.evaluate(() => {
         const root = document.querySelector('.ac-root');
         const style = getComputedStyle(root);
@@ -258,7 +258,7 @@ uiTest('歌单分页（desktop）：不再显示排序提示，追加去重，�
   });
   try {
     await page.evaluate(() => window.__harness.mountMain());
-    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-row').length === 80);
+    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-card').length === 80);
     assert.equal(await page.locator('.ac-catalog-note').count(), 0, '目录顶部不再显示排序依据提示');
     assert.doesNotMatch(await page.locator('body').textContent(), /排序依据/);
     const orderTitle = await page.locator('.ac-playlist-menu > button').filter({ hasText: /^最热$/ }).getAttribute('title');
@@ -273,11 +273,11 @@ uiTest('歌单分页（desktop）：不再显示排序提示，追加去重，�
     });
     await page.waitForSelector('.ac-catalog-more-error');
     assert.match(await page.locator('.ac-catalog-more-error').textContent(), /第 2 页歌单暂时不可用/);
-    assert.equal(await page.locator('.ac-playlist-row').count(), 80, '加载更多失败时保留已加载列表');
+    assert.equal(await page.locator('.ac-playlist-card').count(), 80, '加载更多失败时保留已加载列表');
     await page.locator('.ac-catalog-more-error button').click();
-    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-row').length === 100);
+    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-card').length === 100);
     assert.equal(await page.locator('.ac-catalog-note').count(), 0);
-    const names = await page.evaluate(() => [...document.querySelectorAll('.ac-playlist-row strong')].map((node) => node.textContent));
+    const names = await page.evaluate(() => [...document.querySelectorAll('.ac-playlist-card strong')].map((node) => node.textContent));
     assert.equal(names.length, 100);
     assert.equal(new Set(names).size, 100, '追加分页时按歌单 ID 去重');
     assert.equal(await page.locator('.ac-more').count(), 0, '全部加载后不再显示加载更多哨兵');
@@ -299,6 +299,7 @@ uiTest('歌单分页（desktop）：加载更多只追加新页，不重排已�
   });
   try {
     await page.evaluate(() => window.__harness.mountMain());
+    await page.locator('.ac-layout-switch button[aria-label="列表视图"]').click();
     await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-row').length === 80);
     const before = await page.evaluate(() => [...document.querySelectorAll('.ac-playlist-row strong')].map((node) => node.textContent));
     assert.equal(before[0], '分类366 歌单 1');
@@ -315,6 +316,11 @@ uiTest('歌单分页（desktop）：加载更多只追加新页，不重排已�
     assert.deepEqual(after.slice(0, 80), before, '加载更多不能移动已经显示的歌单');
     assert.equal(after[80], '分类366 歌单 81', '新页排序后追加在已有列表末尾');
     assert.equal(after[159], '分类366 歌单 160');
+
+    await page.evaluate(() => { window.__harness.unmountMain(); window.__harness.mountMain(); });
+    await page.waitForSelector('.ac-playlist-row');
+    assert.deepEqual(await page.locator('.ac-playlist-row strong').allTextContents(), after);
+    assert.equal(await page.evaluate(() => window.__harness.calls.filter(([name]) => name === 'playlists').length), 2);
 
     // 用户主动切换排序时，才对当前已加载的全部歌单重新排序。
     await page.locator('.ac-playlist-menu > button').filter({ hasText: /^最热$/ }).click();
@@ -333,7 +339,7 @@ uiTest('歌单分页（desktop）：切换分类时丢弃旧页请求', async (t
   });
   try {
     await page.evaluate(() => window.__harness.mountMain());
-    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-row').length === 80);
+    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-card').length === 80);
     await page.locator('.ac-genre-trigger').click();
     await page.locator('.ac-genre-popup .ac-genre').filter({ hasText: /^情歌$/ }).first().click();
     await page.waitForFunction(() => document.querySelector('.ac-genre-trigger')?.textContent.includes('情歌'));
@@ -342,7 +348,7 @@ uiTest('歌单分页（desktop）：切换分类时丢弃旧页请求', async (t
     await page.locator('.ac-genre-popup .ac-genre').filter({ hasText: /^运动$/ }).first().click();
     await page.waitForTimeout(700);
     assert.match(await page.locator('.ac-genre-trigger').textContent(), /运动/);
-    const names = await page.evaluate(() => [...document.querySelectorAll('.ac-playlist-row strong')].map((node) => node.textContent));
+    const names = await page.evaluate(() => [...document.querySelectorAll('.ac-playlist-card strong')].map((node) => node.textContent));
     assert.equal(names.length, 80);
     assert.ok(names.every((name) => name.startsWith('分类366 ')), '旧分类的晚到响应不得覆盖新分类列表');
     assert.deepEqual(errors.map((error) => error.message), []);
@@ -356,7 +362,7 @@ uiTest('平台能力（desktop）：不支持歌单的平台仍可搜索，切�
   const { context, page, errors } = await openUiPage(browser, reactBundle, { viewport: { width: 1280, height: 800 } });
   try {
     await page.evaluate(() => window.__harness.mountMain());
-    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-row').length === 80);
+    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-card').length === 80);
     await page.locator('.ac-select-scope .ac-select-trigger').click();
     await page.locator('.ac-select-scope .ac-select-option').filter({ hasText: 'QQ音乐' }).click();
     await page.waitForFunction(() => document.querySelector('.ac-playlist-home') === null
@@ -371,7 +377,7 @@ uiTest('平台能力（desktop）：不支持歌单的平台仍可搜索，切�
     await page.locator('.ac-search-input').fill('');
     await page.waitForFunction(() => document.querySelector('.ac-playlist-home') === null);
     await page.locator('button').filter({ hasText: '浏览歌单' }).click();
-    await page.waitForSelector('.ac-playlist-home .ac-playlist-row');
+    await page.waitForSelector('.ac-playlist-home .ac-playlist-card');
     let calls = await page.evaluate(() => window.__harness.calls);
     const playlistCalls = calls.filter((call) => Array.isArray(call) && call[0] === 'playlists');
     assert.ok(playlistCalls.length > 0 && playlistCalls.every((call) => call[1].provider === 'kw'), '歌单请求始终携带歌单平台编号');
@@ -379,8 +385,8 @@ uiTest('平台能力（desktop）：不支持歌单的平台仍可搜索，切�
 
     await page.locator('.ac-genre-trigger').click();
     await page.locator('.ac-genre-popup .ac-genre').filter({ hasText: /^情歌$/ }).first().click();
-    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-row').length === 80);
-    await page.locator('.ac-playlist-row').first().click();
+    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-card').length === 80);
+    await page.locator('.ac-playlist-card').first().click();
     await page.waitForSelector('.ac-playlist-detail .ac-row');
     calls = await page.evaluate(() => window.__harness.calls);
     const trackCall = [...calls].reverse().find((call) => Array.isArray(call) && call[0] === 'playlistTracks');
@@ -415,7 +421,7 @@ uiTest('共享控件（desktop）：加载动画由打包后的 ClipLoader 渲�
     assert.ok(spinner.width > 0, '加载动画应有实际尺寸');
     assert.match(spinner.animation, /ClipLoader-clip/);
     assert.equal(spinner.keyframes, true, 'ClipLoader 关键帧应注入页面');
-    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-row').length === 80);
+    await page.waitForFunction(() => document.querySelectorAll('.ac-playlist-card').length === 80);
     assert.deepEqual(errors.map((error) => error.message), []);
     t.diagnostic(`ClipLoader 已渲染：${spinner.width}px · animation=${spinner.animation}`);
   } finally {
@@ -430,7 +436,7 @@ uiTest('影视播放（desktop）：快速选集只播最后一次，关闭/切�
   });
   try {
     await page.evaluate(() => window.__harness.mountMain());
-    await page.waitForSelector('.ac-playlist-row');
+    await page.waitForSelector('.ac-playlist-card');
     await page.locator('.ac-toolbar button[data-nav="film"]').click();
     await page.waitForSelector('.af-root');
     await page.waitForSelector('.af-grid .af-card');
@@ -806,11 +812,145 @@ uiTest('主面板清空搜索后浮窗同步清空关键词和加载提示', asy
     await page.waitForSelector('.acw-row');
     await page.evaluate(() => { window.__harness.setActivePanel('audio-cinema'); window.__harness.mountMain(); });
     await page.locator('.ac-search-input').fill('');
-    await page.waitForSelector('.ac-playlist-row');
+    await page.waitForSelector('.ac-playlist-card');
     await page.evaluate(() => { window.__harness.unmountMain(); window.__harness.setActivePanel('other'); });
     await page.locator('.acw-float-btn').click();
     assert.equal(await page.locator('.acw-search-input').inputValue(), '');
     assert.doesNotMatch(await page.locator('.acw-list').textContent(), /正在搜索/);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+uiTest('影视切换搜索范围后忽略迟到的旧结果，并从第一页开始', async () => {
+  const { context, page, errors } = await openUiPage(browser, reactBundle, {
+    harnessOptions: { holdSiteSearch: true },
+  });
+  try {
+    page.setDefaultTimeout(5000);
+    await page.evaluate(() => window.__harness.mountMain());
+    await page.locator('.ac-toolbar button[data-nav="film"]').click();
+    await page.waitForSelector('.af-grid .af-card');
+    const input = page.locator('.af-root .ac-search-input');
+    await input.fill('测试');
+    await input.press('Enter');
+    await page.waitForFunction(() => !!window.__releaseFilmSearch);
+    await page.locator('.ac-select-scope .ac-select-trigger:visible').click();
+    await page.locator('.ac-select-scope .ac-select-option').filter({ hasText: '全部启用站点' }).click();
+    await page.evaluate(() => {
+      window.__releaseFilmSearch();
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    assert.equal(await page.locator('.af-search-result').count(), 0);
+    assert.equal(await input.inputValue(), '测试');
+    await input.press('Enter');
+    await page.waitForSelector('.af-search-result .af-card');
+    const requests = await page.evaluate(() => window.__harness.calls
+      .filter(([name]) => name === 'filmSearch').map(([, data]) => [data.scope, data.page]));
+    assert.deepEqual(requests, [['site', 1], ['all', 1]]);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+uiTest('工作区重挂载及音乐影视往返，保留歌单、分类、详情和滚动位置，手动刷新才重取', async () => {
+  const { context, page, errors } = await openUiPage(browser, reactBundle);
+  try {
+    page.setDefaultTimeout(4000);
+    const count = name => page.evaluate(key => window.__harness.calls.filter(([n]) => n === key).length, name);
+    const remount = () => page.evaluate(() => {
+      window.__harness.unmountMain();
+      window.__harness.mountMain();
+    });
+    await page.evaluate(() => window.__harness.mountMain());
+    await page.waitForSelector('.ac-playlist-card');
+    await page.locator('.ac-catalog').evaluate(el => { el.scrollTop = 450; });
+    await page.waitForFunction(() => document.querySelector('.ac-catalog').scrollTop === 450);
+    await page.locator('.ac-playlist-card').nth(12).evaluate(el => el.click());
+    await page.waitForSelector('.ac-playlist-detail .ac-row');
+    await page.locator('.ac-playlist-detail .ac-view').evaluate(el => { el.scrollTop = 310; });
+    await page.waitForFunction(() => document.querySelector('.ac-playlist-detail .ac-view').scrollTop === 310);
+    await remount();
+    await page.waitForSelector('.ac-playlist-detail .ac-row');
+    assert.equal(await page.locator('.ac-playlist-detail .ac-view').evaluate(el => el.scrollTop), 310);
+    await page.locator('.ac-playlist-back').click();
+    assert.equal(await page.locator('.ac-catalog').evaluate(el => el.scrollTop), 450);
+    assert.equal(await count('playlists'), 1);
+    assert.equal(await count('playlistTracks'), 1);
+    await page.locator('[data-nav="film"]:visible').click();
+    await page.locator('.af-cat-tab').filter({ hasText: '电影' }).click();
+    await page.locator('.af-grid .af-card').first().click();
+    await page.waitForSelector('.af-detail-back');
+    await page.locator('[data-nav="music"]:visible').click();
+    await page.waitForSelector('.ac-catalog');
+    await page.locator('[data-nav="film"]:visible').click();
+    await page.waitForSelector('.af-detail-back');
+    await remount();
+    await page.locator('.af-detail-back').click();
+    await page.waitForSelector('.af-grid .af-card');
+    assert.equal(await page.locator('.af-cat-tab.is-active').textContent(), '电影');
+    await page.locator('.af-cat-tab').filter({ hasText: '推荐' }).click();
+    await page.locator('.af-cat-tab').filter({ hasText: '电影' }).click();
+    for (const key of ['filmHome', 'filmBrowse', 'filmDetail', 'playlists']) assert.equal(await count(key), 1, key);
+    await page.locator('.af-root [aria-label="刷新当前列表"]').click();
+    await page.waitForSelector('.af-grid .af-card');
+    assert.equal(await count('filmBrowse'), 2);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+uiTest('会话内恢复影视搜索，插件重启只恢复模式、分类与布局', async () => {
+  const { context, page, errors } = await openUiPage(browser, reactBundle, { harnessOptions: { storageOrigin: true } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.evaluate(() => window.__harness.mountMain());
+    await page.locator('.ac-genre-trigger').click();
+    await page.locator('.ac-genre-popup .ac-genre').filter({ hasText: /^情歌$/ }).first().click();
+    await page.waitForSelector('.ac-catalog-grid .ac-playlist-card');
+    await page.locator('.ac-layout-switch button[aria-label="列表视图"]').click();
+    await page.waitForSelector('.ac-playlist-row');
+    await page.locator('[data-nav="film"]:visible').click();
+    await page.locator('.af-cat-tab').filter({ hasText: '电影' }).click();
+    await page.waitForSelector('.af-grid .af-card');
+    const search = page.locator('.af-root .ac-search-input');
+    await search.fill('会话内关键词');
+    await search.press('Enter');
+    await page.waitForSelector('.af-search-result .af-card');
+    await page.evaluate(() => { window.__harness.unmountMain(); window.__harness.mountMain(); });
+    await page.waitForSelector('.af-search-result .af-card');
+    assert.equal(await search.inputValue(), '会话内关键词');
+    assert.equal(await page.evaluate(() => window.__harness.calls.filter(([name]) => name === 'filmSearch').length), 1);
+    assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('会话内关键词')), false);
+    await page.evaluate(async () => {
+      window.__harness.dispose();
+      document.body.replaceChildren();
+      await window.__installCinemaHarness({});
+      window.__harness.mountMain();
+    });
+    await page.waitForSelector('.af-home .af-card');
+    assert.equal(await search.inputValue(), '');
+    assert.equal(await page.locator('.af-cat-tab.is-active').textContent(), '电影');
+    await page.locator('[data-nav="music"]:visible').click();
+    await page.waitForSelector('.ac-playlist-row');
+    assert.match(await page.locator('.ac-genre-trigger').textContent(), /情歌/);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+uiTest('歌单过期后后台刷新，离线保留列表和滚动位置，重新进入可重试', async () => {
+  const { context, page, errors } = await openUiPage(browser, reactBundle, {
+    harnessOptions: { failPlaylistRefresh: true },
+  });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.evaluate(() => window.__harness.mountMain());
+    await page.waitForSelector('.ac-playlist-card');
+    await page.locator('.ac-catalog').evaluate(el => { el.scrollTop = 420; });
+    await page.clock.setFixedTime(new Date(Date.now() + 11 * 60000));
+    for (const count of [2, 3]) {
+      await page.evaluate(() => { window.__harness.unmountMain(); window.__harness.mountMain(); });
+      await page.waitForFunction(n => window.__harness.calls.filter(([name]) => name === 'playlists').length === n, count);
+      assert.equal(await page.locator('.ac-playlist-card').count(), 80);
+      assert.equal(await page.locator('.ac-catalog').evaluate(el => el.scrollTop), 420);
+    }
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });

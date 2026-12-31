@@ -1,4 +1,6 @@
 // 音乐歌单：分类筛选、卡片/列表目录、歌单详情。
+import { lifetime, refreshRows } from '../session/store.mjs';
+import { useScroll } from '../session/scroll.mjs';
 import * as React from 'react';
 import * as Controls from 'controls';
 import { Icon, TrackCover, EmptyState, TrackRow, ListColumns, LoadMore } from './shared.mjs';
@@ -63,32 +65,42 @@ function PlaylistStatus({ loading, error, retry, empty }) {
     action: h('button', { type: 'button', className: 'ac-btn ac-btn-primary', onClick: retry }, '重试') });
 }
 
-function PlaylistDetail({ item, rpc, player, back, capability }) {
-  const [page, setPage] = React.useState(1);
+function PlaylistDetail({ item, rpc, player, back, capability, session }) {
+  const key = 'music:list:tracks:' + JSON.stringify([capability.id, item.id]);
+  const cached = session.read(key);
+  const [page, setPage] = React.useState(cached?.page ?? 1);
   const [attempt, retry] = React.useReducer((n) => n + 1, 0);
-  const [result, setResult] = React.useState({ tracks: [], loading: true });
+  const [result, setResult] = React.useState(cached ?? { tracks: [], loading: true });
+  const scroll = useScroll(session, key, !!result.tracks.length);
   React.useEffect(() => {
+    if (result.page && !result.loading && !result.error) session.save(key, result, lifetime.detail);
+  }, [session, key, result]);
+  React.useEffect(() => {
+    const previous = session.read(key);
+    const restoring = previous?.page === page && !attempt;
+    if (restoring && session.fresh(key)) return;
     let alive = true;
-    setResult((prev) => ({ ...prev, loading: true, error: '' }));
-    rpc.playlistTracks({ id: item.id, page, provider: capability.id }).then(({ tracks, hasMore }) => {
+    if (!restoring) setResult((prev) => ({ ...prev, loading: true, error: '' }));
+    rpc.playlistTracks({ id: item.id, page: restoring ? 1 : page, provider: capability.id }).then(({ tracks, hasMore }) => {
       if (!alive) return;
       setResult((prev) => {
+        if (restoring && previous.page > 1) return { ...prev, tracks: refreshRows(prev.tracks, tracks, player.keyOf) };
         const list = page === 1 ? [] : prev.tracks;
         const seen = new Set(list.map(player.keyOf));
         const extra = tracks.filter((track) => !seen.has(player.keyOf(track)));
-        return { tracks: list.concat(extra), hasMore: hasMore && extra.length > 0, loading: false };
+        return { page, tracks: list.concat(extra), hasMore: hasMore && extra.length > 0, loading: false };
       });
     }).catch((error) => {
-      if (alive) setResult((prev) => ({ ...prev, loading: false, error: error.message || '网络错误' }));
+      if (alive && !restoring) setResult((prev) => ({ ...prev, loading: false, error: error.message || '网络错误' }));
     });
     return () => { alive = false; };
-  }, [rpc, player, item.id, capability.id, page, attempt]);
+  }, [rpc, player, item.id, capability.id, page, attempt, session, key]);
   const { tracks, loading, error, hasMore } = result;
   return h('div', { className: 'ac-playlist-detail' },
     h('div', { className: 'ac-list-head' },
       h('button', { type: 'button', className: 'ac-playlist-back', onClick: back }, h(Icon, { name: 'arrowLeft', size: 14 }), '返回歌单'),
       h('span', { title: item.name }, item.name), h('span', { className: 'ac-list-count' }, item.total + ' 首')),
-    h('div', { className: 'ac-view' },
+    h('div', { className: 'ac-view', ...scroll },
       tracks.length > 0 && h(React.Fragment, null, h(ListColumns),
         h('div', { className: 'ac-list' }, tracks.map((track, index) =>
           h(TrackRow, { key: player.keyOf(track) + ':' + index, player, track, index, list: tracks, variant: 'playlist' })))),
@@ -96,13 +108,22 @@ function PlaylistDetail({ item, rpc, player, back, capability }) {
         : h(LoadMore, { hasMore, loading, itemCount: tracks.length, onLoad: () => setPage(page + 1) })));
 }
 
-function PlaylistCatalog({ rpc, capability, tag, sortId, layout, onSelect }) {
-  const [result, setResult] = React.useState({
+function PlaylistCatalog({ rpc, capability, tag, sortId, layout, onSelect, session, visible }) {
+  const key = 'music:list:catalog:' + JSON.stringify([capability.id, tag.id]);
+  const [result, setResult] = React.useState(() => session.read(key) ?? {
     loading: true, loadingMore: false, items: [], page: 0, hasMore: false, total: 0, error: '', moreError: '',
   });
   const [attempt, retry] = React.useReducer((n) => n + 1, 0);
+  const scroll = useScroll(session, key + ':' + sortId + ':' + layout, visible && !!result.items.length);
+  React.useEffect(() => {
+    if (result.page && !result.loadingMore && !result.moreError) session.save(key, result, lifetime.list);
+  }, [session, key, result]);
   const generationRef = React.useRef(0);
   const busyMoreRef = React.useRef(false);
+  // 等新页提交到界面后再解锁，避免滚动和尺寸事件用旧页码重复请求。
+  React.useLayoutEffect(() => {
+    if (!result.loadingMore) busyMoreRef.current = false;
+  }, [result]);
   const sort = (capability.sorts || []).find((item) => item.id === sortId) || (capability.sorts || [])[0] || null;
   const basis = sort?.basis || '';
   const basisRef = React.useRef(basis);
@@ -111,20 +132,26 @@ function PlaylistCatalog({ rpc, capability, tag, sortId, layout, onSelect }) {
   // 只有用户切换排序时才重排当前已加载列表；分页追加只排序新页并接在末尾，避免已有行移动造成滚动跳动。
   React.useEffect(() => {
     setResult((prev) => {
-      if (!prev.items.length) return prev;
-      return { ...prev, items: sortPlaylists(prev.items, basis) };
+      if (!prev.items.length || prev.basis === basis) return prev;
+      return { ...prev, basis, items: sortPlaylists(prev.items, basis) };
     });
   }, [basis]);
 
   React.useEffect(() => {
     const generation = ++generationRef.current;
     busyMoreRef.current = false;
-    setResult({ loading: true, loadingMore: false, items: [], page: 0, hasMore: false, total: 0, error: '', moreError: '' });
+    const previous = session.read(key);
+    if (!attempt && session.fresh(key)) return () => { generationRef.current += 1; };
+    if (!previous) setResult({ loading: true, loadingMore: false, items: [], page: 0, hasMore: false, total: 0, error: '', moreError: '' });
     rpc.playlists({ id: tag.id, page: 1, provider: capability.id }).then((data) => {
       if (generation !== generationRef.current) return;
       const items = Array.isArray(data?.items) ? data.items : [];
+      if (previous?.page > 1) {
+        setResult(prev => ({ ...prev, items: refreshRows(prev.items, items) }));
+        return;
+      }
       setResult({
-        loading: false, loadingMore: false, items: sortPlaylists(items, basisRef.current),
+        loading: false, loadingMore: false, basis: basisRef.current, items: sortPlaylists(items, basisRef.current),
         page: Number(data?.page) || 1,
         hasMore: data?.hasMore === true && items.length > 0,
         total: Math.max(0, Number(data?.total) || 0),
@@ -132,23 +159,23 @@ function PlaylistCatalog({ rpc, capability, tag, sortId, layout, onSelect }) {
       });
     }).catch((error) => {
       if (generation !== generationRef.current) return;
-      setResult((prev) => ({ ...prev, loading: false, items: [], page: 0, hasMore: false, error: error?.message || '网络错误' }));
+      if (!previous) setResult((prev) => ({ ...prev, loading: false, items: [], page: 0, hasMore: false, error: error?.message || '网络错误' }));
     });
     return () => {
       generationRef.current += 1;
       busyMoreRef.current = false;
     };
-  }, [rpc, tag.id, capability.id, attempt]);
+  }, [rpc, tag.id, capability.id, attempt, session, key]);
 
   const loadMore = () => {
     if (busyMoreRef.current || result.loading || result.loadingMore || !result.hasMore) return;
     busyMoreRef.current = true;
-    const generation = generationRef.current;
+    // 用户已经开始翻页时，较晚返回的后台首页更新不能覆盖追加数据。
+    const generation = ++generationRef.current;
     const nextPage = (Number(result.page) || 0) + 1;
     setResult((prev) => ({ ...prev, loadingMore: true, moreError: '' }));
     rpc.playlists({ id: tag.id, page: nextPage, provider: capability.id }).then((data) => {
       if (generation !== generationRef.current) return;
-      busyMoreRef.current = false;
       const incoming = Array.isArray(data?.items) ? data.items : [];
       setResult((prev) => {
         const seen = new Set(prev.items.map((item) => item.id));
@@ -166,7 +193,6 @@ function PlaylistCatalog({ rpc, capability, tag, sortId, layout, onSelect }) {
       });
     }).catch((error) => {
       if (generation !== generationRef.current) return;
-      busyMoreRef.current = false;
       setResult((prev) => ({ ...prev, loadingMore: false, moreError: error?.message || '网络错误' }));
     });
   };
@@ -174,13 +200,13 @@ function PlaylistCatalog({ rpc, capability, tag, sortId, layout, onSelect }) {
   if (!result.items.length) return h(PlaylistStatus, { ...result, retry, empty: '该分类暂无歌单' });
   const cards = layout === 'grid';
   const loadedCount = result.items.length;
-  return h('div', { className: 'ac-view ac-catalog' + (cards ? ' ac-catalog-grid' : ''), key: sortId + layout },
+  return h('div', { className: 'ac-view ac-catalog' + (cards ? ' ac-catalog-grid' : ''), key: sortId + layout, ...scroll },
     !cards && h('div', { className: 'ac-catalog-labels' }, h('span', null, '歌单名称'), h('span', null, '创建者'), h('span', null, '歌曲'), h('span', null, '播放量')),
     result.items.map((item) => {
       const plays = item.plays >= 10000 ? +(item.plays / 10000).toFixed(1) + ' 万' : item.plays;
       return h('button', {
         type: 'button', className: cards ? 'ac-playlist-card' : 'ac-playlist-row',
-        key: item.id, onClick: () => onSelect(item), title: item.name,
+        key: item.id, onClick: () => { scroll.onScroll(); onSelect(item); }, title: item.name,
       }, cards ? h('div', { className: 'ac-card-art' },
         h(TrackCover, { track: item }),
         h('span', { className: 'ac-card-plays', 'aria-label': '播放量 ' + plays }, h(Icon, { name: 'headphones', size: 13 }), plays))
@@ -202,12 +228,16 @@ function PlaylistCatalog({ rpc, capability, tag, sortId, layout, onSelect }) {
     }));
 }
 
-function PlaylistHome({ rpc, player, capability }) {
+function PlaylistHome({ rpc, player, capability, session }) {
+  const key = 'music:home:' + JSON.stringify([player.state.snapshot.activeSourceId, capability.id]);
+  const selected = session.pref(key) ?? {};
   const defaultTag = capability.groups?.[0]?.tags?.[0] || { id: '', name: '' };
-  const [layout, setLayout] = React.useState('list');
-  const [tag, setTag] = React.useState(defaultTag);
-  const [sortId, setSortId] = React.useState(capability.defaultSort || capability.sorts?.[0]?.id || '');
-  const [detail, setDetail] = React.useState(null);
+  const [layout, setLayout] = React.useState(selected.layout === 'list' ? 'list' : 'grid');
+  const [tag, setTag] = React.useState(() => capability.groups.flatMap(group => group.tags).find(t => t.id === selected.tag) ?? defaultTag);
+  const [sortId, setSortId] = React.useState(capability.sorts?.find(s => s.id === selected.sortId)?.id || capability.defaultSort || capability.sorts?.[0]?.id || '');
+  const [detail, setDetail] = React.useState(session.read(key) ?? null);
+  React.useEffect(() => { session.remember(key, { layout, tag: tag.id, sortId }); }, [session, key, layout, tag, sortId]);
+  React.useEffect(() => { session.save(key, detail); }, [session, key, detail]);
   return h('div', { className: 'ac-playlist-home' },
     h(PlaylistMenu, {
       capability, tag, sortId, layout, onLayout: detail ? null : setLayout,
@@ -215,8 +245,8 @@ function PlaylistHome({ rpc, player, capability }) {
       onSort: (id) => { setDetail(null); setSortId(id); },
     }),
     h('div', { className: 'ac-playlist-body', hidden: !!detail },
-      h(PlaylistCatalog, { key: tag.id, rpc, capability, tag, sortId, layout, onSelect: setDetail })),
-    detail && h(PlaylistDetail, { item: detail, rpc, player, capability, back: () => setDetail(null) }));
+      h(PlaylistCatalog, { key: tag.id, visible: !detail, rpc, session, capability, tag, sortId, layout, onSelect: setDetail })),
+    detail && h(PlaylistDetail, { item: detail, rpc, session, player, capability, back: () => setDetail(null) }));
 }
 
 export { PlaylistHome };

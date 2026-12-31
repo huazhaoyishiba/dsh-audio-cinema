@@ -1,6 +1,7 @@
 // 播放器控制器（与界面无关，纯浏览器脚本，由构建脚本内联进 client.js）。
 // 不持有任何 DOM 引用以外的框架状态，面板卸载后音乐继续播放。
 
+import { lifetime, refreshRows } from './session/store.mjs';
 import { trackKey as keyOf } from './track-key.mjs';
 
 const MAX_SAVED_QUEUE = 300;
@@ -116,6 +117,13 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   }
   const set = (patch) => { Object.assign(state, patch); emit(); };
 
+  function savePosition() {
+    if (!storage || !currentTrack()) return;
+    try {
+      storage.setItem(PREFS_KEY + '.position', JSON.stringify({ key: keyOf(currentTrack()), seconds: state.position }));
+    } catch { /* 本地存储不可用 */ }
+  }
+
   function persist() {
     if (!storage) return;
     try {
@@ -123,6 +131,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
       const start = Math.max(0, Math.min(state.queue.length - MAX_SAVED_QUEUE, state.queueIndex - Math.floor(MAX_SAVED_QUEUE / 2)));
       storage.setItem(PREFS_KEY, JSON.stringify({
         volume: state.volume, muted: state.muted, mode: state.mode,
+        provider: state.provider, sourceId: state.snapshot?.activeSourceId, position: state.position,
         queue: state.queue.slice(start, start + MAX_SAVED_QUEUE), queueIndex: state.queueIndex - start,
       }));
     } catch { /* 存储空间不足时忽略 */ }
@@ -185,10 +194,19 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
       state.queue = prefs.queue.filter((item) => item && typeof item.id === 'string' && typeof item.title === 'string').slice(0, MAX_SAVED_QUEUE);
       state.queueIndex = Number.isInteger(prefs.queueIndex) && prefs.queueIndex >= 0 && prefs.queueIndex < state.queue.length ? prefs.queueIndex : -1;
     }
+    try {
+      const progress = JSON.parse(storage?.getItem(PREFS_KEY + '.position') || 'null');
+      if (currentTrack() && progress?.key === keyOf(currentTrack())) prefs.position = progress.seconds;
+    } catch { /* 忽略损坏的进度 */ }
+    if (currentTrack() && Number.isFinite(prefs.position) && prefs.position > 0) {
+      state.duration = Number(currentTrack().duration) || 0;
+      state.position = state.duration && prefs.position >= state.duration ? 0 : prefs.position;
+    }
     audio.volume = state.volume;
     audio.muted = state.muted;
     try {
       const snapshot = await rpc.state();
+      if (prefs.sourceId === snapshot.activeSourceId) state.provider = prefs.provider || '';
       applySnapshot(snapshot);
       if (!snapshot.sources.some((item) => item.id === snapshot.activeSourceId)) state.view = 'search';
       state.volume = snapshot.settings.volume ?? state.volume;
@@ -281,7 +299,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     }
   }
 
-  async function playAt(index, { auto = false, refresh = false } = {}) {
+  async function playAt(index, { auto = false, refresh = false, resume = 0 } = {}) {
     if (state.filmOpen) return;
     const track = state.queue[index];
     if (!track) return;
@@ -294,7 +312,8 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     state.status = 'resolving';
     state.error = '';
     state.playbackProvider = '';
-    state.position = 0;
+    state.position = resume;
+    savePosition();
     state.duration = Number(track.duration) || 0;
     state.toasts = state.toasts.filter(item => item.group !== 'playback');
     resetLyrics();
@@ -330,7 +349,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
       }
       if (seq !== resolveSeq || mediaRequest !== request) return;
       audio.src = sourceUrl;
-      audio.currentTime = 0;
+      audio.currentTime = resume;
       audio.volume = state.volume;
       audio.muted = state.muted;
       await audio.play();
@@ -399,7 +418,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
       return;
     }
     if (state.status === 'idle') {
-      if (state.queue.length) playAt(Math.max(state.queueIndex, 0));
+      if (state.queue.length) playAt(Math.max(state.queueIndex, 0), { resume: state.position });
       else toast('先从搜索、收藏或历史中选择一首歌');
       return;
     }
@@ -492,7 +511,13 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     }, delay);
   }
 
-  async function search({ append = false } = {}) {
+  let searchUpdatedAt = 0;
+  function refreshSearch() {
+    if (!state.searchPending && state.resultPage && state.resultKeyword === state.keyword.trim()
+      && Date.now() - searchUpdatedAt >= lifetime.search) return search({ silent: true });
+  }
+
+  async function search({ append = false, silent = false } = {}) {
     if (!append) clearSearchTimer();
     const keyword = state.keyword.trim();
     if (!keyword) {
@@ -515,7 +540,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     if (append && keyword !== state.resultKeyword) return;
     const seq = ++searchSeq;
     const page = append ? state.resultPage + 1 : 1;
-    if (!append) {
+    if (!append && !silent) {
       // 新一轮查询先清掉旧关键词的结果，避免请求中或失败后仍展示上一次的列表。
       state.result = [];
       state.resultKeyword = keyword;
@@ -533,13 +558,18 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
         const seen = new Set(state.result.map(keyOf));
         tracks = [...state.result, ...tracks.filter((item) => !seen.has(keyOf(item)))];
       }
-      state.result = tracks;
-      state.resultPage = result.page;
-      state.resultHasMore = result.hasMore;
+      searchUpdatedAt = Date.now();
+      if (silent && state.resultPage > 1) {
+        state.result = refreshRows(state.result, tracks, keyOf);
+      } else {
+        state.result = tracks;
+        state.resultPage = result.page;
+        state.resultHasMore = result.hasMore;
+      }
       state.resultKeyword = keyword;
     } catch (error) {
       if (seq !== searchSeq) return;
-      state.searchError = errorText(error);
+      if (!silent) state.searchError = errorText(error);
     }
     state.searching = false;
     emit();
@@ -574,6 +604,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   function setProvider(provider) {
     if (provider !== state.provider) resetSearchResults();
     state.provider = provider;
+    persist();
     emit();
     if (state.keyword.trim() && state.view === 'search') search();
   }
@@ -645,15 +676,17 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
 
   // ---- 音频元素事件 ----
 
+  let savedAt = 0;
   const onTime = () => {
     state.position = audio.currentTime || 0;
+    if (Date.now() - savedAt >= 15000) { savedAt = Date.now(); savePosition(); }
     if (Number.isFinite(audio.duration) && audio.duration > 0 && Math.abs(audio.duration - state.duration) > 0.2) state.duration = audio.duration;
     updateCurrentLyric();
     emit('progress');
   };
   const onMeta = () => { if (Number.isFinite(audio.duration) && audio.duration > 0) { state.duration = audio.duration; emit('progress'); } };
   const onPlaying = () => { if (!mediaRequest) return; failStreak = 0; set({ status: 'playing', error: '' }); };
-  const onPause = () => { if (state.status === 'playing') set({ status: 'paused' }); };
+  const onPause = () => { if (state.status === 'playing') { set({ status: 'paused' }); savePosition(); } };
   const onWaiting = () => { /* 缓冲中：保持现有状态 */ };
   const onEnded = () => {
     if (!mediaRequest || state.filmOpen) return;
@@ -710,6 +743,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   }
 
   function dispose() {
+    savePosition();
     flushVolume();
     abortAudioLoad();
     releaseObjectUrl();
@@ -719,7 +753,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     state, audio, init, bind, subscribe,
     currentTrack, isFavorite, keyOf,
     setFilmOpen, togglePlay, pause, next, prev, seek, setVolume, toggleMute, cycleMode, setQuality,
-    search, cancelSearch, setKeyword, setProvider, setView,
+    search, refreshSearch, cancelSearch, setKeyword, setProvider, setView,
     toggleFavorite, clearHistory, importSource, activateSource, removeSource, openImport,
     toggleLyrics, toggleFloatLyrics, toggleQueue, removeFromQueue, playList, playAt, toast, dispose,
   };

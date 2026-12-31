@@ -333,7 +333,7 @@ export function OpenSourceCredits({ Icon } = {}) {
 }
 
 export function Toolbar({
-  Icon, film = false, view, onView, onSwitch, onOpenSettings, settingsOpen, sourceName,
+  Icon, film = false, onRefresh, view, onView, onSwitch, onOpenSettings, settingsOpen, sourceName,
   query, onQuery, onSearch, searching, inputRef, scopes, scope, onScope,
 }) {
   const media = film ? '影视' : '音乐';
@@ -379,6 +379,9 @@ export function Toolbar({
           key, type: 'button', 'data-nav': key, 'aria-current': view === key ? 'page' : undefined,
           title: label, 'aria-label': label, onClick: () => navigate(key),
         }, h(Icon, { name: icon, size: 18 }), h('span', { className: 'ac-action-text' }, label))),
+      onRefresh && h('button', {
+        type: 'button', title: '刷新当前列表', 'aria-label': '刷新当前列表', onClick: onRefresh,
+      }, h(Icon, { name: 'refresh', size: 17 })),
       h('button', {
         className: 'ac-settings-trigger', type: 'button', title: '设置', 'aria-label': '打开设置',
         'aria-haspopup': 'dialog', 'aria-expanded': settingsOpen, 'aria-controls': 'ac-settings-panel',

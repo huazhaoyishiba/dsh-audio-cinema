@@ -1,7 +1,11 @@
 // 音影院 · Harness 客户端入口。由 scripts/build.mjs 内联进 ModuleLoader 工厂。
-const { PACKAGE_ID, INVOCATIONS } = Protocol;
-const { createPlayer } = Player;
-const { CinemaApp } = UI;
+const { createSession } = require('./session/store.mjs');
+const React = require('react');
+const Controls = require('./controls.mjs');
+const WorkspaceWidgets = require('./workspace-widgets.mjs');
+const { PACKAGE_ID, INVOCATIONS } = require('./protocol.mjs');
+const { createPlayer } = require('./player.mjs');
+const { CinemaApp } = require('./ui.mjs');
 const APP_VERSION = typeof PluginVersion !== 'undefined' ? PluginVersion : 'dev';
 
 const PANEL_ID = 'audio-cinema';
@@ -20,6 +24,7 @@ module.exports.apply = async function apply(ctx) {
       if (!result || result.ok !== true) throw new Error(result?.error?.message ?? '音影院服务未响应，请检查 Harness 日志');
       return result.value;
     };
+    const session = createSession(safeStorage());
     const rpc = {
       state: () => unwrap(scope.remote.cinema.state()),
       action: (input) => unwrap(scope.remote.cinema.action(input)),
@@ -38,6 +43,22 @@ module.exports.apply = async function apply(ctx) {
       filmDetail: (input) => unwrap(scope.remote.cinema.filmDetail(input)),
       filmPlay: (input) => unwrap(scope.remote.cinema.filmPlay(input)),
     };
+
+    for (const name of ['search', 'playlists', 'playlistTracks', 'filmHome', 'filmBrowse', 'filmSearch', 'filmDetail']) {
+      const call = rpc[name];
+      const domain = name.startsWith('film') ? 'film:' : 'music:';
+      rpc[name] = input => session.request(domain + name + JSON.stringify(input), () => call(input));
+    }
+    for (const name of ['action', 'filmAction']) {
+      const call = rpc[name];
+      rpc[name] = async input => {
+        const result = await call(input);
+        if (input.type.startsWith('source.') || input.settings?.currentSiteId) {
+          session.clear(name === 'action' ? 'music:' : 'film:');
+        }
+        return result;
+      };
+    }
 
     function safeStorage() {
       try {
@@ -148,7 +169,7 @@ module.exports.apply = async function apply(ctx) {
           rpc,
           Hls: typeof HlsLibrary !== 'undefined' ? HlsLibrary : null,
           version: APP_VERSION,
-          prefs: uiPrefs,
+          prefs: uiPrefs, session,
         }) : null,
         sharedPlayer.fatal
           ? h('div', {

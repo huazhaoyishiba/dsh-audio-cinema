@@ -18,7 +18,7 @@ for (const film of [false, true]) {
   test(module + '顶部菜单可切换模块、进入收藏历史/设置并提交查询', () => {
     const actions = [];
     const [modes, form, nav] = Toolbar({
-      film, view: 'favorites', sourceName: '示例', scopes: [],
+      film, onRefresh: () => actions.push('refresh'), view: 'favorites', sourceName: '示例', scopes: [],
       onView: view => actions.push(view), onSwitch: () => actions.push('switch'),
       onSearch: () => actions.push('submit'), onOpenSettings: () => actions.push('settings'),
     }).children;
@@ -32,9 +32,10 @@ for (const film of [false, true]) {
     button(nav, 'history').onClick();
     assert.equal(nav.children.some(item => item.props['data-nav'] === 'sources'), false, '音源/站点不再占顶部导航');
     assert.equal(form.children.find(item => item?.type === 'button').props.disabled, false);
+    nav.children.find(item => item.props.title === '刷新当前列表').props.onClick();
     nav.children.find(item => item.props['data-settings-trigger']).props.onClick();
     form.props.onSubmit({ preventDefault() {} });
-    assert.deepEqual(actions, ['search', 'switch', 'search', 'history', 'settings', 'submit']);
+    assert.deepEqual(actions, ['search', 'switch', 'search', 'history', 'refresh', 'settings', 'submit']);
   });
 
   test(module + '没有可用来源时提交查询会引导到设置内管理', () => {

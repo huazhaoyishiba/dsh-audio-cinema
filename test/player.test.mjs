@@ -604,3 +604,29 @@ test('连续调节音量立即生效，销毁时只保存最后一次', async ()
   player.dispose();
   assert.deepEqual(calls, [{ type: 'settings.update', settings: { volume: 0.3 } }]);
 });
+
+test('音乐平台和当前曲目进度跨重启恢复，手动播放后才续播', async () => {
+  const { rpc, snapshot } = makeRpc();
+  snapshot.sources[0].providers.push({ id: 'other', name: '第二平台' });
+  const data = new Map();
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) };
+  const audio = fakeAudio();
+  const player = createPlayer({ rpc, audio, storage });
+  player.bind();
+  await player.init();
+  player.setProvider('other');
+  player.playList([trackA]);
+  await settle();
+  audio.currentTime = 46;
+  audio.emit('timeupdate');
+  player.dispose();
+  const next = createPlayer({ rpc, audio: fakeAudio(), storage });
+  await next.init();
+  assert.equal(next.state.provider, 'other');
+  assert.equal(next.audio.paused, true);
+  assert.equal(next.state.position, 46);
+  next.togglePlay();
+  await settle();
+  assert.equal(next.audio.currentTime, 46);
+  assert.equal(next.audio.paused, false);
+});

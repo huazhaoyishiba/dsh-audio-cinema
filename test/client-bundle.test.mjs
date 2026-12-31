@@ -42,43 +42,17 @@ test('客户端工厂可由宿主初始化，React 只由宿主提供一次', ()
   assert.equal(typeof exports.apply, 'function');
 });
 
-test('共享控件模块由 esbuild 独立打包，不占用工厂参数列表', () => {
-  const controls = readFileSync(new URL('../src/controls.mjs', import.meta.url), 'utf8');
-  assert.match(controls, /^import \* as React from 'react';$/m);
-  assert.match(controls, /^import ClipLoader from 'react-spinners\/esm\/ClipLoader\.js';$/m);
-  const buildSource = readFileSync(new URL('../scripts/build.mjs', import.meta.url), 'utf8');
-  assert.match(buildSource, /bundleBrowserModule\('src\/controls\.mjs'/);
-  assert.doesNotMatch(buildSource, /moduleBody\(controls/);
-  assert.doesNotMatch(buildSource, /\['React', 'ClipLoader'\]/);
-  const bundle = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
-  assert.match(bundle, /const Controls=\(\(__acHostReact,__acHostControls\)=>\{const module=\{exports:\{\}\};/);
-  assert.doesNotMatch(bundle, /const Controls=\(\(React,ClipLoader\)/);
-});
+function moduleSources(entry, dir) {
+  return [readSource(entry), ...readdirSync(new URL(dir, import.meta.url))
+    .filter(file => file.endsWith('.mjs')).map(file => readSource(dir + file))].join('\n');
+}
 
-test('音乐界面与工作区浮层按 ES 模块拆分并独立打包', () => {
-  const uiEntry = readSource('../src/ui.mjs');
-  assert.match(uiEntry, /^import \* as React from 'react';$/m);
-  assert.match(uiEntry, /from '\.\/music-ui\/shared\.mjs'/);
-  assert.match(uiEntry, /from '\.\/music-ui\/views\.mjs'/);
-  assert.match(uiEntry, /from '\.\/music-ui\/playbar\.mjs'/);
-  assert.match(uiEntry, /from '\.\/music-ui\/settings\.mjs'/);
-  const musicFiles = readdirSync(new URL('../src/music-ui/', import.meta.url)).filter((name) => name.endsWith('.mjs')).sort();
-  assert.deepEqual(musicFiles, ['playbar.mjs', 'playlist.mjs', 'settings.mjs', 'shared.mjs', 'views.mjs']);
-  const widgets = readSource('../src/workspace-widgets.mjs');
-  assert.match(widgets, /^export function createWorkspaceWidgets/m);
-  assert.match(widgets, /function FloatingReturn\(/);
-  assert.match(widgets, /function FloatingLyrics\(/);
-  const client = readSource('../src/client.cjs');
-  assert.doesNotMatch(client, /function FloatingReturn\(/);
-  assert.doesNotMatch(client, /function FloatingLyrics\(/);
-  assert.match(client, /WorkspaceWidgets\.createWorkspaceWidgets/);
-  const buildSource = readSource('../scripts/build.mjs');
-  assert.match(buildSource, /bundleBrowserModule\('src\/ui\.mjs'\)/);
-  assert.match(buildSource, /bundleBrowserModule\('src\/workspace-widgets\.mjs'\)/);
-  assert.doesNotMatch(buildSource, /moduleBody\(ui/);
+test('客户端通过单入口构建，共享组件与播放控制器只打包一次', () => {
   const bundle = readSource('../lib/client.js');
-  assert.match(bundle, /const WorkspaceWidgets=\(\(__acHostReact,__acHostControls\)=>\{/);
-  assert.match(bundle, /const UI=\(\(__acHostReact,__acHostControls\)=>\{/);
+  for (const name of ['createPlayer', 'createFilmPlayer', 'CinemaApp', 'FilmApp', 'FloatingReturn', 'FloatingLyrics', 'TrackCover']) {
+    assert.equal(bundle.split('function ' + name + '(').length - 1, 1, name);
+  }
+  assert.doesNotMatch(readSource('../scripts/build.mjs'), /moduleBody/);
 });
 
 test('旧推荐接口已下线，协议/宿主/引擎/客户端同步移除', () => {
@@ -148,9 +122,6 @@ test('单文件构建仍内联两份样式、HLS 与音乐后台播放器', () =
   assert.match(bundle, /const CINEMA_CSS="/);
   assert.match(bundle, /const FILM_CSS="/);
   assert.match(bundle, /const HlsLibrary=\(\(\)=>\{/);
-  assert.match(bundle, /const Player=/);
-  assert.match(bundle, /const FilmPlayer=\(\(\) => \{/);
-  assert.match(bundle, /const FilmUI=\(\(React,Controls,FilmPlayer\) => \{/);
   assert.match(bundle, /__ModuleLoader__\.load\(\{id:'dsh-audio-cinema'/);
 });
 
@@ -159,8 +130,8 @@ test('加载指示器统一使用 react-spinners 的 ClipLoader，不再手写�
   assert.match(source, /react-spinners@0\.20\.0/);
   assert.match(source, /ClipLoader-clip/);
   const ui = musicSource();
-  const film = readSource('../src/film-ui.mjs');
-  const widgets = readSource('../src/workspace-widgets.mjs');
+  const film = moduleSources('../src/film-ui.mjs', '../src/film-ui/');
+  const widgets = moduleSources('../src/workspace-widgets.mjs', '../src/widgets/');
   for (const text of [ui, film, readSource('../src/client.cjs'), widgets]) {
     assert.doesNotMatch(text, /className: ['"`][^'"`]*(ac-spinner|af-spinner|acw-spinner)/);
     assert.doesNotMatch(text, /ac-empty-icon is-spinning/);
@@ -183,7 +154,7 @@ test('收藏与历史列表的行标题不展示歌曲来源标签', () => {
 
 test('音源管理与站点管理页不展示副标题、当前项行、底部提示和页脚说明', () => {
   const ui = musicSource();
-  const film = readFileSync(new URL('../src/film-ui.mjs', import.meta.url), 'utf8');
+  const film = moduleSources('../src/film-ui.mjs', '../src/film-ui/');
   assert.doesNotMatch(ui, /当前音源：/);
   assert.doesNotMatch(ui, /切换与移除即时生效/);
   assert.doesNotMatch(ui, /导入、切换或移除音乐音源/);
@@ -210,7 +181,7 @@ test('音乐首页按分类查歌单，进入详情后才加载歌曲', () => {
   assert.match(ui, /rpc\.playlists\(\{ id: tag\.id, page: nextPage, provider: capability\.id \}\)/);
   assert.doesNotMatch(ui, /ac-catalog-note|排序依据/);
   assert.doesNotMatch(ui, /加载更多后重新排序/);
-  assert.match(ui, /rpc\.playlistTracks\(\{ id: item\.id, page, provider: capability\.id \}\)/);
+  assert.match(ui, /rpc\.playlistTracks\(\{ id: item\.id, page: restoring \? 1 : page, provider: capability\.id \}\)/);
   assert.match(ui, /detail && h\(PlaylistDetail/);
 });
 
@@ -233,7 +204,7 @@ test('歌单分类筛选默认收起，点击外部或按 Esc 自动关闭', () 
 
 test('音源与站点管理页固定标题和操作栏，仅列表区域滚动', () => {
   const ui = musicSource();
-  const film = readFileSync(new URL('../src/film-ui.mjs', import.meta.url), 'utf8');
+  const film = moduleSources('../src/film-ui.mjs', '../src/film-ui/');
   const css = cinemaStyles();
   assert.match(ui, /className: 'ac-source-manager'[\s\S]*?className: 'ac-manager-bar'[\s\S]*?className: 'ac-manager-scroll'/);
   assert.match(film, /af-sources-embedded[\s\S]*?className: 'ac-manager-bar'[\s\S]*?className: 'ac-manager-scroll'/);
@@ -244,7 +215,7 @@ test('音源与站点管理页固定标题和操作栏，仅列表区域滚动',
 
 test('站点卡片不再渲染地球图标，导入导出提示统一走全局 Message 组件', () => {
   const ui = musicSource();
-  const film = readFileSync(new URL('../src/film-ui.mjs', import.meta.url), 'utf8');
+  const film = moduleSources('../src/film-ui.mjs', '../src/film-ui/');
   const player = readFileSync(new URL('../src/player.mjs', import.meta.url), 'utf8');
   const client = readFileSync(new URL('../src/client.cjs', import.meta.url), 'utf8');
   const controls = readFileSync(new URL('../src/controls.mjs', import.meta.url), 'utf8');
