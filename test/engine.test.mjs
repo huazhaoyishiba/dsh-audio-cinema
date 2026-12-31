@@ -358,3 +358,31 @@ test('分类歌单与曲目分页通过 RPC 校验，歌单详情使用当前 LX
   await assert.rejects(engine.playlists({ id: '1&pn=3' }), /编号无效/);
   await assert.rejects(engine.playlistTracks({ id: '123', page: 0 }), /页码无效/);
 });
+
+test('独立音源同编号歌曲分开收藏，LX 同平台跨脚本保持同一身份', async () => {
+  const engine = createCinema({ load: () => null, save: () => {} });
+  for (const sourceId of ['a', 'b']) {
+    const track = { sourceId, provider: 'demo', id: '1', title: sourceId };
+    await engine.dispatch({ type: 'favorite.toggle', track });
+    await engine.dispatch({ type: 'history.add', track });
+  }
+  const state = await engine.state();
+  assert.equal(state.favorites.length, 2);
+  assert.equal(state.history.length, 2);
+  const lx = { sourceKind: 'lx', provider: 'kw', id: 'kw:1' };
+  assert.equal(trackKey({ ...lx, sourceId: 'a' }), trackKey({ ...lx, sourceId: 'b' }));
+});
+
+test('累计音源上限在保存前校验，满额允许替换', async () => {
+  let saved;
+  const engine = createCinema({ load: () => null, save: value => { saved = value; } });
+  const add = (start, count) => engine.dispatch({ type: 'source.import', input: {
+    text: JSON.stringify(Array.from({ length: count }, (_, i) => ({ ...demoSource, id: 's' + (start + i) }))),
+  } });
+  for (let i = 0; i < 100; i += 20) await add(i, 20);
+  await add(0, 1);
+  const before = saved;
+  await assert.rejects(add(99, 2), /上限/);
+  assert.equal(saved, before);
+  assert.equal((await engine.exportSources()).sources.length, 100);
+});

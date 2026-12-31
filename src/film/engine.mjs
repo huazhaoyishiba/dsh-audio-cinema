@@ -12,7 +12,7 @@ const MAX_HISTORY = 100;
 const MAX_FAVORITES = 300;
 const MAX_IMPORT_CHARS = 1024 * 1024;
 const MAX_SESSIONS = 24;
-const MAX_RESOURCES_PER_SESSION = 4000;
+const MAX_RESOURCES_PER_SESSION = 8192;
 const MAX_PLAYLIST_CHARS = 4 * 1024 * 1024;
 const SEARCH_CONCURRENCY = 4;
 const SEARCH_SITE_TIMEOUT_MS = 8000;
@@ -239,7 +239,10 @@ export function createFilmEngine({
 
   async function ready() {
     await tail;
-    if (!state) state = coerceState(await load());
+    if (!state) {
+      state = coerceState(await load());
+      state.settings.currentSiteId = pickCurrent(state, state.settings.currentSiteId);
+    }
     return state;
   }
 
@@ -248,6 +251,7 @@ export function createFilmEngine({
       if (!state) state = coerceState(await load());
       const next = structuredClone(state);
       const info = await work(next);
+      next.settings.currentSiteId = pickCurrent(next, next.settings.currentSiteId);
       next.schemaVersion = 1;
       await save(next);
       state = next;
@@ -383,7 +387,8 @@ export function createFilmEngine({
           if (action.settings.scope) next.settings.scope = action.settings.scope;
           if (action.settings.currentSiteId !== undefined) {
             const wanted = action.settings.currentSiteId;
-            next.settings.currentSiteId = wanted && next.sources.some((site) => site.id === wanted) ? wanted : null;
+            if (wanted) requireSite(next, wanted);
+            next.settings.currentSiteId = wanted;
           }
           return '';
         });
@@ -496,10 +501,7 @@ export function createFilmEngine({
     for (const site of ordered.slice(0, 3)) {
       try {
         const adapter = ADAPTERS.get(site.type).module;
-        const [categories, firstPage] = await Promise.all([
-          adapter.listCategories(site, adapterOptions(12000)).catch(() => []),
-          adapter.browseSite(site, { page: 1 }, adapterOptions(15000)),
-        ]);
+        const { categories, firstPage } = await adapter.homeSite(site, adapterOptions(15000));
         const excludes = new Set(parseCategoryExcludes(site.categories || ''));
         const seenIds = new Set();
         const cats = [];
@@ -647,20 +649,55 @@ export function createFilmEngine({
     return session;
   }
 
-  function registerResource(session, url, playlist) {
-    const key = `${playlist ? 'p' : 'r'}|${url}`;
-    const existing = session.urlToToken.get(key);
-    if (existing) return `${FILM_PART_PREFIX}${session.id}/${existing}`;
-    while (session.resources.size >= MAX_RESOURCES_PER_SESSION) {
-      const oldest = session.resources.keys().next().value;
-      const dropped = session.resources.get(oldest);
-      session.resources.delete(oldest);
-      if (dropped) session.urlToToken.delete(dropped.key);
+  // 先完成整份清单的登记，再替换旧版本。不同清晰度和音轨可能共享分片。
+  function servePlaylist(session, text, baseUrl, manifestUrl) {
+    const pending = new Map();
+    const tokens = new Set();
+    let overflow = false;
+    const rewritten = rewritePlaylist(text, baseUrl, (url, { playlist }) => {
+      const key = `${playlist ? 'p' : 'r'}|${url}`;
+      let token = session.urlToToken.get(key) || pending.get(key)?.token;
+      if (!token) {
+        if (pending.size >= MAX_RESOURCES_PER_SESSION) { overflow = true; return null; }
+        token = randomBytes(9).toString('base64url');
+        pending.set(key, { token, url, playlist, key });
+      }
+      tokens.add(token);
+      return `${FILM_PART_PREFIX}${session.id}/${token}`;
+    });
+    // 只保留主清单仍能到达的子清单，避免直播地址轮换后长期占用配额。
+    const retained = new Set();
+    const manifests = new Map();
+    const reachable = new Set([session.mediaUrl]);
+    for (const url of reachable) {
+      const entries = url === manifestUrl ? tokens : session.manifests.get(url);
+      if (!entries) continue;
+      manifests.set(url, entries);
+      for (const token of entries) {
+        retained.add(token);
+        const entry = session.resources.get(token);
+        if (entry?.playlist) reachable.add(entry.url);
+      }
     }
-    const token = randomBytes(9).toString('base64url');
-    session.resources.set(token, { url, playlist, key });
-    session.urlToToken.set(key, token);
-    return `${FILM_PART_PREFIX}${session.id}/${token}`;
+    if (!reachable.has(manifestUrl)) return textResult(404, '子播放列表已更新，请刷新播放列表');
+    if (overflow || retained.size > MAX_RESOURCES_PER_SESSION) {
+      return textResult(502, '播放列表资源数量超过上限，请切换线路');
+    }
+    for (const resource of pending.values()) {
+      session.resources.set(resource.token, resource);
+      session.urlToToken.set(resource.key, resource.token);
+    }
+    session.manifests = manifests;
+    // 直播窗口滚动时保留最近的旧分片，直到需要回收空间。
+    if (session.resources.size > MAX_RESOURCES_PER_SESSION) {
+      for (const [token, entry] of session.resources) {
+        if (retained.has(token)) continue;
+        session.resources.delete(token);
+        session.urlToToken.delete(entry.key);
+        if (session.resources.size <= MAX_RESOURCES_PER_SESSION) break;
+      }
+    }
+    return { status: 200, headers: PLAYLIST_HEADERS, body: rewritten };
   }
 
   /** 按 zyfun 的播放约定把剧集播放值转成真实地址：直链原样返回，json: 前缀走接口取 url，其余与 playUrl 拼接后交给嗅探判断。 */
@@ -702,7 +739,7 @@ export function createFilmEngine({
     sessions.set(id, {
       id, siteId: info.siteId, videoId: info.videoId, mediaUrl, kind,
       createdAt: now(), expiresAt: now() + streamTtlMs,
-      resources: new Map(), urlToToken: new Map(),
+      resources: new Map(), urlToToken: new Map(), manifests: new Map(),
     });
     return {
       sessionId: id,
@@ -738,8 +775,7 @@ export function createFilmEngine({
     if (text.length > MAX_PLAYLIST_CHARS) return textResult(502, '播放列表过大');
     if (!isPlaylist(text)) return textResult(502, '播放地址返回的不是有效的 HLS 播放列表');
     const finalUrl = upstream.url || session.mediaUrl;
-    const rewritten = rewritePlaylist(text, finalUrl, (url, meta) => registerResource(session, url, meta.playlist));
-    return { status: 200, headers: PLAYLIST_HEADERS, body: rewritten };
+    return servePlaylist(session, text, finalUrl, session.mediaUrl);
   }
 
   async function servePart(session, resource, { range, signal }) {
@@ -757,8 +793,7 @@ export function createFilmEngine({
       if (text.length > MAX_PLAYLIST_CHARS) return textResult(502, '子播放列表过大');
       if (!isPlaylist(text)) return textResult(502, '子播放列表内容无效');
       const finalUrl = upstream.url || resource.url;
-      const rewritten = rewritePlaylist(text, finalUrl, (url, meta) => registerResource(session, url, meta.playlist));
-      return { status: 200, headers: PLAYLIST_HEADERS, body: rewritten };
+      return servePlaylist(session, text, finalUrl, resource.url);
     }
     let upstream;
     try { upstream = await fetchMedia(resource.url, { range, signal }); }

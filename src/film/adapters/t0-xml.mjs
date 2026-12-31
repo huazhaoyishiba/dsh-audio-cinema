@@ -68,10 +68,21 @@ function cleanYear(value) {
   return /^\d{4}$/.test(value) && value !== '0000' ? value : '';
 }
 
+async function requestHome(site, opts) {
+  try { return await requestText(site, { ac: 'class' }, opts); }
+  catch { return requestText(site, {}, opts); }
+}
+
+export async function homeSite(site, opts = {}) {
+  const response = await requestHome(site, opts);
+  return { categories: parseCategories(response.text), firstPage: await homeVideos(site, 1, opts, response) };
+}
+
 export async function listCategories(site, opts = {}) {
-  let text;
-  try { ({ text } = await requestText(site, { ac: 'class' }, opts)); }
-  catch { ({ text } = await requestText(site, {}, opts)); }
+  return parseCategories((await requestHome(site, opts)).text);
+}
+
+function parseCategories(text) {
   const out = [];
   const re = /<ty\b([^>]*)>([\s\S]*?)<\/ty>/gi;
   let match;
@@ -114,10 +125,8 @@ export async function searchSite(site, keyword, page, opts = {}) {
 
 /** 分类浏览 / 最近更新：ac=list[&t=分类][&pg=页码]，个别只认 ac=videolist 的站点自动回退。 */
 /** zyfun 的 homeVod：用 ac=class 的 <list> 当推荐/最新列表；缺海报时用 ac=detail 批量补全。 */
-async function homeVideos(site, page, opts) {
-  let result;
-  try { result = await requestText(site, page > 1 ? { ac: 'class', pg: page } : { ac: 'class' }, opts); }
-  catch { result = await requestText(site, page > 1 ? { ac: 'class', pg: page } : {}, opts); }
+async function homeVideos(site, page, opts, response) {
+  const result = response ?? await (page > 1 ? requestText(site, { ac: 'class', pg: page }, opts) : requestHome(site, opts));
   const listText = result.text;
   let { text, base } = result;
   let videos = parseVideos(text, base);

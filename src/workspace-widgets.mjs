@@ -103,31 +103,6 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
         }));
     });
 
-    function Volume({ player, state }) {
-      const [open, setOpen] = React.useState(false);
-      const ref = React.useRef(null);
-      React.useEffect(() => {
-        if (!open) return;
-        const close = event => { if (!ref.current?.contains(event.target)) setOpen(false); };
-        document.addEventListener('pointerdown', close, true);
-        return () => document.removeEventListener('pointerdown', close, true);
-      }, [open]);
-      const value = state.muted ? 0 : state.volume;
-      const icon = value ? 'volume' : 'mute';
-      const label = state.muted ? '取消静音' : '静音';
-      return h('div', { ref, className: 'acw-volume', onKeyDown: e => {
-        if (open && e.key === 'Escape') { e.stopPropagation(); setOpen(false); ref.current.firstChild.focus(); }
-      } },
-        h('button', { type: 'button', className: 'acw-ctl', 'aria-label': '调节音量', title: '调节音量',
-          'aria-expanded': open, onClick: () => setOpen(!open) }, h(Icon, { name: icon, size: 18 })),
-        open && h('div', { className: 'acw-volume-pop' },
-          h('button', { type: 'button', className: 'acw-icon-btn', title: label, 'aria-label': label,
-            onClick: () => player.toggleMute() }, h(Icon, { name: icon, size: 16 })),
-          h('input', { type: 'range', 'aria-label': '音量', min: 0, max: 1, step: 0.01, value,
-            onChange: e => player.setVolume(Number(e.target.value)) }),
-          h('span', null, Math.round(value * 100) + '%')));
-    }
-
     function FloatingReturn({ usePanelInfo }) {
       const player = sharedPlayer.player;
       const [, refresh] = React.useReducer((n) => n + 1, 0);
@@ -147,8 +122,8 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
       const [drawer, setDrawer] = React.useState(false);
       const [compact, setCompact] = React.useState(false);
       const searchRef = React.useRef(null);
-      const [query, setQuery] = React.useState('');
-      const [resultsMode, setResultsMode] = React.useState(false);
+      const query = player?.state.keyword ?? '';
+      const resultsMode = !!query.trim();
       const stack = layout === 'stack';
       const vista = layout === 'vista';
       const breeze = layout === 'breeze';
@@ -265,32 +240,26 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
       };
       const submitSearch = () => {
         const keyword = query.trim();
-        if (!keyword) { setResultsMode(false); return; }
-        setResultsMode(true);
+        if (!keyword) return;
         player.setView('search');
         player.setKeyword(keyword, { autoSearch: false });
         player.search();
       };
       const changeSearch = (value, meta = {}) => {
-        setQuery(value);
         if (meta.composing) {
           player.setKeyword(value, { autoSearch: false });
           return;
         }
         if (!value.trim()) {
           if (!breeze) setFinding(true);
-          setResultsMode(false);
           player.setKeyword('');
           return;
         }
-        setResultsMode(true);
         player.setView('search');
         player.setKeyword(value);
       };
       const clearSearch = () => {
         setFinding(false);
-        setQuery('');
-        setResultsMode(false);
         player.setKeyword('');
       };
 
@@ -349,7 +318,6 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
           disabled: !track && !playing, onClick: () => player.togglePlay(),
         }, resolving ? h(Spinner, { size: 16, color: breeze ? '#fff' : '#172642' }) : h(WidgetIcon, { name: playing ? 'pause' : 'play', size: 24 })),
         action('next', '下一首', () => player.next(), { className: 'acw-ctl', disabled: !track }),
-        breeze && h(Volume, { player, state }),
         vista && action('queue', '播放队列', () => {
           if (searchOpen) clearSearch();
           setDrawer(searchOpen || !drawer);
@@ -362,7 +330,7 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
           onChange: event => player.seek((Number(event.target.value) / 1000) * duration),
         }),
         h('span', { className: 'acw-time' }, duration > 0 ? fmtTime(duration) : '--:--'));
-      const message = resultsMode && (state.searching || (!state.searchError && state.resultKeyword !== query.trim())) && !list.length ? '正在搜索…'
+      const message = resultsMode && state.searchPending && !list.length ? '正在搜索…'
         : resultsMode && state.searchError ? state.searchError
           : list.length ? '' : resultsMode ? '没有找到相关歌曲，换个关键词试试' : '队列是空的，搜首歌听听吧';
       const search = (breeze || searchOpen) && h('form', {
@@ -453,7 +421,7 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
       const movedRef = React.useRef(false);
       const state = player ? player.state : null;
       const track = player ? player.currentTrack() : null;
-      const visible = !!(player && state && state.floatLyrics && track);
+      const visible = !!(player && state && !state.filmOpen && state.floatLyrics && track);
       React.useEffect(() => player?.subscribe(() => refresh(), { progress: visible }), [player, visible]);
 
       // 窗口缩放后把歌词条夹回可视区域。
@@ -474,7 +442,7 @@ export function createWorkspaceWidgets({ sharedPlayer, uiPrefs, safeStorage, sel
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(clampIntoView) : null;
         if (rootRef.current) observer?.observe(rootRef.current);
         window.addEventListener('resize', clampIntoView);
-        return () => window.removeEventListener('resize', clampIntoView);
+        return () => { observer?.disconnect(); window.removeEventListener('resize', clampIntoView); };
       }, [visible]);
 
       if (!visible) return null;

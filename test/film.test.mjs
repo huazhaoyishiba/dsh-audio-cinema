@@ -685,3 +685,41 @@ test('影视引擎：导出站点备份保留配置、启用状态与当前站�
   await assert.rejects(() => target.dispatch({ type: 'source.import', input: { text: JSON.stringify({ format: 'audiocinema-film-sites', version: 1, sites: [] }) } }), /配置里没有站点/);
   assert.equal((await target.state()).sources.length, 5);
 });
+
+test('停用当前站点后首页和搜索一致，首页分类与推荐只请求一次', async () => {
+  const calls = [];
+  const film = createFilmEngine({ load: () => null, save: () => {}, fetchImpl: cdnFetchAware(calls) });
+  const { state } = await film.dispatch({ type: 'source.import', input: {
+    text: JSON.stringify({ site: SITE_CONFIG.site.slice(0, 2) }),
+  } });
+  const [a, b] = state.sources;
+  await film.dispatch({ type: 'source.toggle', id: a.id, enabled: false });
+  assert.equal((await film.state()).settings.currentSiteId, b.id);
+  assert.equal((await film.home()).siteId, b.id);
+  assert.equal(calls.filter(call => call.url.includes('ac=class')).length, 1);
+  assert.equal((await film.search({ keyword: '测试', scope: 'site', page: 1 })).groups[0].siteId, b.id);
+  await assert.rejects(film.dispatch({ type: 'settings.update', settings: { currentSiteId: a.id } }), /已停用/);
+  await film.dispatch({ type: 'source.toggle', id: b.id, enabled: false });
+  assert.equal((await film.state()).settings.currentSiteId, null);
+});
+
+test('长 HLS 清单首尾可读，拒绝超限清单时旧地址仍有效', async () => {
+  const base = cdnFetchAware([]);
+  let count = 4001;
+  const film = createFilmEngine({ load: () => null, save: () => {}, fetchImpl: (url, init) => {
+    if (!String(url).endsWith('/hls/101/index.m3u8')) return base(url, init);
+    const segments = Array.from({ length: count }, (_, i) => '#EXTINF:3,\ns' + i + '.ts');
+    return new Response(['#EXTM3U', '#EXT-X-TARGETDURATION:3', ...segments, '#EXT-X-ENDLIST'].join('\n'),
+      { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } });
+  } });
+  const { state } = await film.dispatch({ type: 'source.import', input: { text: JSON.stringify(SITE_CONFIG) } });
+  const play = await film.play({ siteId: state.sources[0].id, videoId: '101', lineIndex: 0, episodeIndex: 0 });
+  const result = await film.serve(play.url);
+  const paths = result.body.split('\n').filter(line => line.startsWith('/'));
+  assert.equal(paths.length, count);
+  assert.equal((await film.serve(paths[0])).status, 200);
+  assert.equal((await film.serve(paths.at(-1))).status, 200);
+  count = 9000;
+  assert.equal((await film.serve(play.url)).status, 502);
+  assert.equal((await film.serve(paths[0])).status, 200);
+});

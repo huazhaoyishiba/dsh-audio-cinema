@@ -116,7 +116,9 @@ node scripts/host-smoke.mjs   # Host 冒烟测试（需本机 DSH runtime 可解
 ```
 
 - `npm test` 已包含 `test/ui-playback.test.mjs`；本机缺少 Chromium 时该组用例会自动跳过，可先执行 `npx playwright-core install chromium`。浏览器用例只依赖内存 mock，不访问第三方服务。
-- `src/controls.mjs` 已迁移为标准 ES 模块，由 `scripts/build.mjs` 用 esbuild 独立打包后内联；`player.mjs`、`ui.mjs`、`film-ui.mjs` 等其余浏览器源码暂保持 import-free，由 `moduleBody` 内联。迁移下一模块时在构建脚本增加 esbuild 入口即可，宿主始终只调用一次 `require('react')`。
+- `controls.mjs`、`player.mjs`、`ui.mjs` 和 `workspace-widgets.mjs` 由 esbuild 打包，`protocol.mjs`、`film-player.mjs`、`film-ui.mjs` 仍由 `moduleBody` 内联。宿主只提供一份 React。
+- 音乐播放器统一维护搜索和影视切换期间的暂停状态，浮窗只管理展示偏好。宿主和播放器通过 `track-key.mjs` 判断歌曲身份，独立 JSON 音源按来源区分，LX 脚本按平台共享曲库。
+- 影视适配器的 `homeSite` 从同一次响应提取分类和首页。每个播放会话最多登记 8192 个不同的 HLS 资源，超限时拒绝新清单，保留已发放的地址。
 - 排查桌面端升级后音乐和影视接口同时返回 404 时，将 `DSH_RUNTIME` 设为解包后的宿主运行时目录，`DSH_PROFILE_DEPS` 设为桌面配置目录（如 `$HOME/.dsh/profiles/desktop`），再运行 `node scripts/host-smoke.mjs`。这样可验证宿主与插件实际使用的不同版本依赖。测试使用独立存储，不改动桌面数据。
 - 改 `src/client.cjs`、`controls.mjs`、`ui.mjs`、`music-ui/*.mjs`、`workspace-widgets.mjs`、`film-ui.mjs`、`film.css` 或 `src/styles/cinema/*.css` 等前端文件后执行 `npm run build`。样式片段按文件名排序拼接，新增片段请使用保持顺序的数字前缀。DSH 开发时客户端 bundle 热更新需宿主端运行同一份构建监听，或重载插件 / 重启。
 - DSH 桌面端页面使用 `dsh-app:` 自定义协议。该协议下直接交给 `<audio>` 的代理音频流 `seekable` 范围只有 `0-0`，拖动进度或快进/快退时浏览器会把 `currentTime` 钳回 0；[播放器](../src/player.mjs) 因此在非 HTTP(S) 页面协议下先用 `fetch` 下载完整音频并转为 Blob URL 再播放，Web 端仍保持原来的流式播放。改动播放链路时不要移除这层缓存，否则桌面端“点快进反而从头开始”的问题会复发。

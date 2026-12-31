@@ -15,7 +15,7 @@ function SearchView({ player, rpc }) {
       h('div', { className: 'ac-empty-title' }, state.error || '正在连接音源服务…'),
       state.error ? h('button', { className: 'ac-btn ac-btn-primary', type: 'button', onClick: () => location.reload() }, h('span', null, '重新加载')) : null);
   }
-  if (!state.resultKeyword && !state.searching) {
+  if (!state.resultKeyword && !state.searchPending && !state.searchError) {
     const active = snapshot.sources.find((item) => item.id === snapshot.activeSourceId);
     const platforms = Array.isArray(snapshot.platforms) ? snapshot.platforms : [];
     const playlistCapability = active?.kind === 'lx'
@@ -35,7 +35,7 @@ function SearchView({ player, rpc }) {
       capability: { ...playlistCapability.playlists, id: playlistCapability.id },
     });
   }
-  if (state.searching && state.result.length === 0) {
+  if (state.searchPending && state.result.length === 0) {
     return h('div', { className: 'ac-loading' }, h(Controls.Spinner, { size: 18, color: 'var(--ac-primary)' }), h('span', null, `正在搜索 “${state.keyword.trim() || state.resultKeyword}”…`));
   }
   if (state.searchError && state.result.length === 0) {

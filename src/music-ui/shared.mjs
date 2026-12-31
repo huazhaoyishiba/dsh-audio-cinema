@@ -126,7 +126,7 @@ function LoadMore({ hasMore, loading, itemCount, onLoad }) {
     const root = (typeof sentinel.closest === 'function' && sentinel.closest('.ac-view')) || null;
     const check = () => {
       const live = liveRef.current;
-      if (!live.hasMore || live.loading) return;
+      if (!live.hasMore || live.loading || !sentinel.getClientRects().length) return;
       let rect;
       try { rect = sentinel.getBoundingClientRect(); } catch { return; }
       const bottom = root ? root.getBoundingClientRect().bottom : window.innerHeight;
@@ -134,11 +134,14 @@ function LoadMore({ hasMore, loading, itemCount, onLoad }) {
         try { live.onLoad && live.onLoad(); } catch { /* 忽略单次加载异常 */ }
       }
     };
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(check) : null;
+    observer?.observe(sentinel);
     const scroller = root || window;
     scroller.addEventListener('scroll', check, { passive: true });
     window.addEventListener('resize', check);
     const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(check) : 0;
     return () => {
+      observer?.disconnect();
       scroller.removeEventListener('scroll', check);
       window.removeEventListener('resize', check);
       if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);

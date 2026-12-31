@@ -573,3 +573,34 @@ test('播放器：桌面缓存音频期间暂停会取消下载且不开始播�
   assert.equal(audio.src, '');
   assert.equal(player.state.status, 'idle');
 });
+
+test('影视期间禁止音乐切歌或恢复，离开影视后仍可播放', async () => {
+  const { rpc } = makeRpc();
+  const audio = fakeAudio();
+  const player = createPlayer({ rpc, audio });
+  await player.init();
+  player.playList([trackA, trackB]);
+  await settle();
+  player.setFilmOpen(true);
+  player.next();
+  player.togglePlay();
+  await settle();
+  assert.equal(audio.paused, true);
+  assert.equal(player.state.queueIndex, 0);
+  player.setFilmOpen(false);
+  player.togglePlay();
+  await settle();
+  assert.equal(audio.paused, false);
+});
+
+test('连续调节音量立即生效，销毁时只保存最后一次', async () => {
+  const { rpc, calls } = makeRpc();
+  const audio = fakeAudio();
+  const player = createPlayer({ rpc, audio });
+  await player.init();
+  for (let i = 1; i <= 30; i++) player.setVolume(i / 100);
+  assert.equal(audio.volume, 0.3);
+  assert.equal(calls.length, 0);
+  player.dispose();
+  assert.deepEqual(calls, [{ type: 'settings.update', settings: { volume: 0.3 } }]);
+});

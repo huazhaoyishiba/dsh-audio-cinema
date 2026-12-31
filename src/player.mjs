@@ -1,6 +1,8 @@
 // 播放器控制器（与界面无关，纯浏览器脚本，由构建脚本内联进 client.js）。
 // 不持有任何 DOM 引用以外的框架状态，面板卸载后音乐继续播放。
 
+import { trackKey as keyOf } from './track-key.mjs';
+
 const MAX_SAVED_QUEUE = 300;
 const PREFS_KEY = 'audiocinema.player.v1';
 
@@ -45,6 +47,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   const listeners = new Set();
   const state = {
     ready: false,
+    filmOpen: false,
     busy: false,
     snapshot: null,
     view: 'search',
@@ -55,6 +58,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     resultHasMore: false,
     resultKeyword: '',
     searching: false,
+    get searchPending() { return searchTimer !== null || this.searching; },
     searchError: '',
     queue: [],
     queueIndex: -1,
@@ -149,7 +153,6 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     }, kind === 'error' ? 5200 : 2800);
   }
 
-  const keyOf = (track) => `${track?.provider ?? ''}|${track?.id ?? ''}`;
   const currentTrack = () => (state.queueIndex >= 0 && state.queueIndex < state.queue.length ? state.queue[state.queueIndex] : null);
   const errorText = (error) => (error && error.message ? error.message : String(error ?? '未知错误')).replace(/^Error:\s*/, '');
 
@@ -279,6 +282,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   }
 
   async function playAt(index, { auto = false, refresh = false } = {}) {
+    if (state.filmOpen) return;
     const track = state.queue[index];
     if (!track) return;
     const seq = ++resolveSeq;
@@ -362,7 +366,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   }
 
   function playList(tracks, index = 0) {
-    if (!Array.isArray(tracks) || !tracks[index]) return;
+    if (state.filmOpen || !Array.isArray(tracks) || !tracks[index]) return;
     failStreak = 0;
     state.queue = tracks.slice();
     playAt(index);
@@ -379,7 +383,15 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     try { if (audio && !audio.paused) audio.pause(); } catch { /* 忽略 */ }
   }
 
+  function setFilmOpen(open) {
+    if (state.filmOpen === open) return;
+    state.filmOpen = open;
+    if (open) pause();
+    emit();
+  }
+
   function togglePlay() {
+    if (state.filmOpen) return;
     if (state.status === 'playing') { audio.pause(); return; }
     if (state.status === 'paused') {
       const played = audio.play();
@@ -419,14 +431,23 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     }
   }
 
+  let volumeTimer = null;
+  function flushVolume() {
+    if (volumeTimer === null) return;
+    clearTimeout(volumeTimer);
+    volumeTimer = null;
+    persist();
+    if (state.snapshot) rpc.action({ type: 'settings.update', settings: { volume: state.volume } }).catch(() => {});
+  }
+
   function setVolume(value) {
     const volume = Math.max(0, Math.min(1, Number(value) || 0));
     state.volume = Math.round(volume * 100) / 100;
     audio.volume = state.volume;
     if (state.volume > 0 && audio.muted) { audio.muted = false; state.muted = false; }
-    persist();
+    clearTimeout(volumeTimer);
+    volumeTimer = setTimeout(flushVolume, 250);
     emit();
-    if (state.snapshot) rpc.action({ type: 'settings.update', settings: { volume: state.volume } }).catch(() => {});
   }
 
   function toggleMute() {
@@ -541,14 +562,13 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   }
 
   function setKeyword(keyword, { autoSearch = true } = {}) {
-    state.keyword = String(keyword ?? '');
+    const next = String(keyword ?? '');
+    if (next.trim() !== state.keyword.trim()) resetSearchResults();
+    state.keyword = next;
     if (state.searchError) state.searchError = '';
+    if (autoSearch) scheduleSearch();
+    else clearSearchTimer();
     emit();
-    if (!autoSearch) {
-      clearSearchTimer();
-      return;
-    }
-    scheduleSearch();
   }
 
   function setProvider(provider) {
@@ -636,7 +656,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   const onPause = () => { if (state.status === 'playing') set({ status: 'paused' }); };
   const onWaiting = () => { /* 缓冲中：保持现有状态 */ };
   const onEnded = () => {
-    if (!mediaRequest) return;
+    if (!mediaRequest || state.filmOpen) return;
     if (state.mode === 'single') { audio.currentTime = 0; const played = audio.play(); if (played && played.catch) played.catch(() => {}); return; }
     if (!state.queue.length) { set({ status: 'paused', position: state.duration }); return; }
     const index = nextIndexByMode(true);
@@ -690,6 +710,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   }
 
   function dispose() {
+    flushVolume();
     abortAudioLoad();
     releaseObjectUrl();
   }
@@ -697,7 +718,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   return {
     state, audio, init, bind, subscribe,
     currentTrack, isFavorite, keyOf,
-    togglePlay, pause, next, prev, seek, setVolume, toggleMute, cycleMode, setQuality,
+    setFilmOpen, togglePlay, pause, next, prev, seek, setVolume, toggleMute, cycleMode, setQuality,
     search, cancelSearch, setKeyword, setProvider, setView,
     toggleFavorite, clearHistory, importSource, activateSource, removeSource, openImport,
     toggleLyrics, toggleFloatLyrics, toggleQueue, removeFromQueue, playList, playAt, toast, dispose,

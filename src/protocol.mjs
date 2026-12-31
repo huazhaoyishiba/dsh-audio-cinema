@@ -2,6 +2,7 @@
 export const PACKAGE_ID = 'dsh-audio-cinema';
 export const NAMESPACE = 'cinema';
 export const STREAM_PREFIX = '/audio-cinema/stream/';
+export const MAX_MUSIC_SOURCES = 100;
 export const MAX_CONFIG_BYTES = 512 * 1024;
 export const MAX_BACKUP_BYTES = 4 * 1024 * 1024;
 export const QUALITYS = ['128k', '320k', 'flac', 'flac24bit'];
@@ -62,6 +63,7 @@ export function parseTrack(value) {
     sourceId: optionalText(value.sourceId, '音源编号', 64),
     raw: {},
   };
+  if (value.sourceKind === 'lx' || value.sourceKind === 'config') track.sourceKind = value.sourceKind;
   if (typeof value.cover === 'string' && /^https?:\/\//i.test(value.cover) && value.cover.length <= 2000) track.cover = value.cover;
   const duration = Number(value.duration);
   if (Number.isFinite(duration) && duration > 0 && duration < 24 * 3600) track.duration = Math.round(duration);
@@ -267,7 +269,7 @@ export function parseLyricResult(value) {
 export function parseSnapshot(value) {
   object(value, '音源数据');
   if (value.schemaVersion !== 1) throw new TypeError('音源数据版本无效');
-  if (!Array.isArray(value.sources) || value.sources.length > 100) throw new TypeError('音源列表无效');
+  if (!Array.isArray(value.sources) || value.sources.length > MAX_MUSIC_SOURCES) throw new TypeError('音源列表无效');
   if (!Array.isArray(value.favorites) || value.favorites.length > 500) throw new TypeError('收藏列表无效');
   if (!Array.isArray(value.history) || value.history.length > 200) throw new TypeError('历史记录无效');
   object(value.settings, '设置');
@@ -428,7 +430,7 @@ export function parseFilmActionResult(value) {
 export function parseSourceExport(value) {
   object(value, '音源导出');
   if (value.format !== 'audiocinema-music-backup' || value.version !== 1) throw new TypeError('音源导出格式无效');
-  if (!Array.isArray(value.sources) || value.sources.length > 100) throw new TypeError('音源导出列表无效');
+  if (!Array.isArray(value.sources) || value.sources.length > MAX_MUSIC_SOURCES) throw new TypeError('音源导出列表无效');
   return value;
 }
 

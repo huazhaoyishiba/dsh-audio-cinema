@@ -52,10 +52,21 @@ function normalizeItem(raw, base) {
   };
 }
 
+async function requestHome(site, opts) {
+  try { return await request(site, { ac: 'class' }, opts); }
+  catch { return request(site, {}, opts); }
+}
+
+export async function homeSite(site, opts = {}) {
+  const response = await requestHome(site, opts);
+  return { categories: parseCategories(response.data), firstPage: await homeVideos(site, 1, opts, response) };
+}
+
 export async function listCategories(site, opts = {}) {
-  let data;
-  try { ({ data } = await request(site, { ac: 'class' }, opts)); }
-  catch { ({ data } = await request(site, {}, opts)); }
+  return parseCategories((await requestHome(site, opts)).data);
+}
+
+function parseCategories(data) {
   const classes = Array.isArray(data?.class) ? data.class : [];
   const out = [];
   for (const entry of classes) {
@@ -69,11 +80,9 @@ export async function listCategories(site, opts = {}) {
 }
 
 /** zyfun 的 homeVod：用 ac=class 返回的 list 当推荐/最新列表；列表缺海报时用 ac=detail 批量补全。 */
-async function homeVideos(site, page, opts) {
-  let data;
-  let base;
-  try { ({ data, base } = await request(site, page > 1 ? { ac: 'class', pg: page } : { ac: 'class' }, opts)); }
-  catch { ({ data, base } = await request(site, page > 1 ? { ac: 'class', pg: page } : {}, opts)); }
+async function homeVideos(site, page, opts, response) {
+  const result = response ?? await (page > 1 ? request(site, { ac: 'class', pg: page }, opts) : requestHome(site, opts));
+  let { data, base } = result;
   let list = Array.isArray(data?.list) ? data.list : [];
   if (list.length && !list[0]?.vod_pic) {
     const ids = list.map((v) => String(v.vod_id ?? v.id ?? '')).filter(Boolean).join(',');

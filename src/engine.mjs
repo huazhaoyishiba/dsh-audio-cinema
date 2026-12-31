@@ -1,6 +1,7 @@
 // 音影院服务端引擎：音源注册表、配置导入、搜索/播放地址/歌词解析与流票据。
 import { randomBytes } from 'node:crypto';
-import { STREAM_PREFIX, QUALITYS, PLAY_MODES, MAX_CONFIG_BYTES, MAX_BACKUP_BYTES, parseAction, parsePlaylistInput, parseSearchInput, parseResolveInput, parseSearchResult } from './protocol.mjs';
+import { trackKey } from './track-key.mjs';
+import { MAX_MUSIC_SOURCES, STREAM_PREFIX, QUALITYS, PLAY_MODES, MAX_CONFIG_BYTES, MAX_BACKUP_BYTES, parseAction, parsePlaylistInput, parseSearchInput, parseResolveInput, parseSearchResult } from './protocol.mjs';
 import { parseSourceText, validateMusicBackup, MUSIC_BACKUP_FORMAT, MUSIC_BACKUP_VERSION } from './source-schema.mjs';
 import { renderTemplate, renderDeep, resolveValue, bitrateFor, sanitizeRaw, parseDuration, getPath } from './template.mjs';
 import { UpstreamError, upstreamText, upstreamJson } from './upstream.mjs';
@@ -16,9 +17,7 @@ export { pickQuality };
 const MAX_TICKETS = 512;
 const MAX_FAVORITES = 500;
 const MAX_HISTORY = 200;
-export function trackKey(track) {
-  return `${track.provider ?? ''}|${track.id}`;
-}
+export { trackKey };
 
 function defaultState() {
   return {
@@ -229,6 +228,7 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
         duration: config.search.map.duration ? parseDuration(resolveValue(config.search.map.duration, ctx).trim()) : 0,
         provider,
         sourceId: config.id,
+        sourceKind: 'config',
         raw: rawValue,
       });
     }
@@ -268,7 +268,7 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
   async function exportSources() {
     await ensure();
     if (!state.sources.length) throw new Error('还没有可导出的音源');
-    if (state.sources.length > 100) throw new Error('音源数量超过 100 个，无法导出');
+    if (state.sources.length > MAX_MUSIC_SOURCES) throw new Error(`音源数量超过 ${MAX_MUSIC_SOURCES} 个，无法导出`);
     return {
       format: MUSIC_BACKUP_FORMAT,
       version: MUSIC_BACKUP_VERSION,
@@ -319,7 +319,10 @@ export function createCinema({ load, save, fetchImpl = globalThis.fetch, timeout
     if (config.kind !== 'lx' && next.sources[index]?.config.kind === 'lx') workers.set(config.id, null);
     const entry = { config, origin, importedAt: now() };
     if (index >= 0) next.sources[index] = entry;
-    else next.sources.push(entry);
+    else {
+      if (next.sources.length >= MAX_MUSIC_SOURCES) throw new Error(`音源数量已达上限（${MAX_MUSIC_SOURCES} 个），请先移除部分音源`);
+      next.sources.push(entry);
+    }
   }
 
   async function applyMusicBackup(next, backup, workers) {

@@ -403,6 +403,10 @@ function FilmSearchView({
   }
   const result = searchResult;
   const groups = Array.isArray(result.groups) ? result.groups : [];
+  if (groups.length && groups.every((group) => !group.ok)) {
+    return h(ErrorState, { title: '搜索没有完成', message: groups[0].error || '站点暂时无法搜索',
+      actions: [{ label: '重试', icon: 'refresh', onClick: () => onRunSearch(1) }] });
+  }
   if (!result.total) {
     return h('div', { className: 'af-search-result' },
       h(EmptyState, {
@@ -518,7 +522,7 @@ function FilmSourcesManager({
         h('div', { className: 'af-site-api', title: site.api }, site.api),
         site.supported ? null : h('div', { className: 'af-site-warn' }, site.unsupportedReason || '该站点类型暂不支持')),
       h('div', { className: 'af-site-actions' },
-        site.supported && !isCurrent ? h('button', { className: 'af-btn is-ghost is-sm', type: 'button', disabled: busyKey === `cur:${site.id}`, onClick: () => onSwitchSite(site) },
+        site.supported && site.isActive && !isCurrent ? h('button', { className: 'af-btn is-ghost is-sm', type: 'button', disabled: busyKey === `cur:${site.id}`, onClick: () => onSwitchSite(site) },
           h(AfIcon, { name: 'check', size: 14 }), h('span', null, '设为当前')) : null,
         site.supported ? h('button', { className: `af-btn is-sm ${site.isActive ? 'is-ghost' : 'is-primary'}`, type: 'button', disabled: busyKey === `tog:${site.id}`, onClick: () => onToggleSite(site) },
           h('span', null, site.isActive ? '停用' : '启用')) : null,

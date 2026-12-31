@@ -52,7 +52,11 @@ function CinemaApp({ player, rpc, Hls, version = 'dev', prefs }) {
   const [, refreshPrefs] = React.useReducer((n) => n + 1, 0);
   const rootRef = React.useRef(null);
   React.useEffect(() => prefs && prefs.subscribe ? prefs.subscribe(() => refreshPrefs()) : undefined, [prefs]);
-  React.useEffect(() => { if (filmOpen) player.pause(); }, [filmOpen, player]);
+  React.useEffect(() => {
+    if (!filmOpen) return;
+    player.setFilmOpen(true);
+    return () => player.setFilmOpen(false);
+  }, [filmOpen, player]);
   React.useEffect(() => {
     const onKey = (event) => {
       const target = event.target;

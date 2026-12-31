@@ -6,14 +6,14 @@ import { build as bundle } from 'esbuild';
 import { checkVersion } from './version.mjs';
 
 // 把模块源码包进 Harness 的单文件 ModuleLoader 工厂（React 由宿主 require 提供）。
-// 已迁移的控件、音乐界面与工作区浮层使用标准 import，由 esbuild 独立打包；其余源码暂保持 import-free，
+// 已迁移的控件、音乐播放器、音乐界面与工作区浮层使用标准 import，由 esbuild 独立打包；其余源码暂保持 import-free，
 // 由 moduleBody 内联，后续按优化清单逐模块迁移。宿主始终只调用一次 require('react')。
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = (path) => readFile(resolve(root, path), 'utf8');
 const version = await checkVersion();
 const spinnerVersion = JSON.parse(await read('node_modules/react-spinners/package.json')).version;
-const [protocol, player, filmPlayer, filmUi, filmCss, hlsRaw, client] = await Promise.all(
-  ['src/protocol.mjs', 'src/player.mjs', 'src/film-player.mjs', 'src/film-ui.mjs', 'src/film.css', 'vendor/hls.min.js', 'src/client.cjs'].map(read),
+const [protocol, filmPlayer, filmUi, filmCss, hlsRaw, client] = await Promise.all(
+  ['src/protocol.mjs', 'src/film-player.mjs', 'src/film-ui.mjs', 'src/film.css', 'vendor/hls.min.js', 'src/client.cjs'].map(read),
 );
 const cinemaCssDir = 'src/styles/cinema';
 const cinemaCssFiles = (await readdir(resolve(root, cinemaCssDir))).filter((name) => name.endsWith('.css')).sort();
@@ -47,6 +47,7 @@ async function bundleBrowserModule(entry, { minify = false } = {}) {
     plugins: [reactJsxRuntimePlugin],
   })).outputFiles[0].text.trim();
 }
+const playerBundle = await bundleBrowserModule('src/player.mjs');
 const controlsBundle = await bundleBrowserModule('src/controls.mjs', { minify: true });
 const uiBundle = await bundleBrowserModule('src/ui.mjs');
 const workspaceBundle = await bundleBrowserModule('src/workspace-widgets.mjs');
@@ -62,7 +63,7 @@ function bundleWrapper(code, { controls = false } = {}) {
   return `((__acHostReact,__acHostControls)=>{const module={exports:{}};const exports=module.exports;const require=(id)=>{if(id==='react')return __acHostReact;${controlsBranch}throw new Error('Unexpected bundled module: '+id);};${code}\nreturn module.exports;})(React,${controls ? 'Controls' : 'undefined'})`;
 }
 const controlsModule = bundleWrapper(controlsBundle);
-const output = `// Generated from src/ by npm run build. Do not edit by hand.\nwindow.__ModuleLoader__.load({id:'dsh-audio-cinema',factory(require){\nconst module={exports:{}};\nconst PluginVersion=${JSON.stringify(version)};\nconst SpinnerLibrary=${JSON.stringify(`react-spinners@${spinnerVersion}`)};\nconst React=require('react');\nconst Protocol=${moduleBody(protocol, ['PACKAGE_ID', 'INVOCATIONS'])};\nconst Player=${moduleBody(player, ['createPlayer', 'parseLrc'])};\nconst FilmPlayer=${moduleBody(filmPlayer, ['createFilmPlayer'])};\nconst HlsLibrary=(()=>{const module={exports:{}};const exports=module.exports;${hls}\nreturn module.exports;})();\nconst Controls=${controlsModule};\nconst WorkspaceWidgets=${bundleWrapper(workspaceBundle, { controls: true })};\nconst FilmUI=${moduleBody(filmUi, ['FilmApp'], ['React', 'Controls', 'FilmPlayer'])};\nconst UI=${bundleWrapper(uiBundle, { controls: true })};\nconst CINEMA_CSS=${JSON.stringify(css)};\nconst FILM_CSS=${JSON.stringify(filmCss)};\n${client}\nreturn module.exports;\n}});\n`;
+const output = `// Generated from src/ by npm run build. Do not edit by hand.\nwindow.__ModuleLoader__.load({id:'dsh-audio-cinema',factory(require){\nconst module={exports:{}};\nconst PluginVersion=${JSON.stringify(version)};\nconst SpinnerLibrary=${JSON.stringify(`react-spinners@${spinnerVersion}`)};\nconst React=require('react');\nconst Protocol=${moduleBody(protocol, ['PACKAGE_ID', 'INVOCATIONS'])};\nconst Player=${bundleWrapper(playerBundle)};\nconst FilmPlayer=${moduleBody(filmPlayer, ['createFilmPlayer'])};\nconst HlsLibrary=(()=>{const module={exports:{}};const exports=module.exports;${hls}\nreturn module.exports;})();\nconst Controls=${controlsModule};\nconst WorkspaceWidgets=${bundleWrapper(workspaceBundle, { controls: true })};\nconst FilmUI=${moduleBody(filmUi, ['FilmApp'], ['React', 'Controls', 'FilmPlayer'])};\nconst UI=${bundleWrapper(uiBundle, { controls: true })};\nconst CINEMA_CSS=${JSON.stringify(css)};\nconst FILM_CSS=${JSON.stringify(filmCss)};\n${client}\nreturn module.exports;\n}});\n`;
 new Script(output, { filename: 'client.js' });
 await mkdir(resolve(root, 'lib'), { recursive: true });
 await writeFile(resolve(root, 'lib/client.js'), output);

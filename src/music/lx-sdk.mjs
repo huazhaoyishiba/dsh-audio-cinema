@@ -466,6 +466,7 @@ export function lxItemToTrack(provider, item, sourceId) {
     duration: parseDuration(item.interval ?? ''),
     provider,
     sourceId,
+    sourceKind: 'lx',
     raw,
     lxQualitys: available,
   };

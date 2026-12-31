@@ -1,5 +1,5 @@
 // 音源配置（audiocinema-source v1）的校验与归一化。纯 JS，Host 与浏览器共用。
-import { QUALITYS } from './protocol.mjs';
+import { MAX_MUSIC_SOURCES, QUALITYS } from './protocol.mjs';
 
 export const SOURCE_FORMAT = 'audiocinema-source';
 export const SOURCE_VERSION = 1;
@@ -188,7 +188,7 @@ export function validateMusicBackup(input) {
   if (input.format !== MUSIC_BACKUP_FORMAT) fail(`备份 format 必须为 "${MUSIC_BACKUP_FORMAT}"`);
   if (input.version !== MUSIC_BACKUP_VERSION) fail(`仅支持备份版本 ${MUSIC_BACKUP_VERSION}`);
   if (!Array.isArray(input.sources) || input.sources.length === 0) fail('备份中没有可导入的音源');
-  if (input.sources.length > 100) fail('一次最多导入 100 个音源');
+  if (input.sources.length > MAX_MUSIC_SOURCES) fail(`一次最多导入 ${MAX_MUSIC_SOURCES} 个音源`);
   const ids = new Set();
   const sources = input.sources.map((entry, index) => {
     if (!isObject(entry)) fail(`sources[${index}] 必须是对象`);

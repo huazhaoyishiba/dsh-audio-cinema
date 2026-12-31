@@ -695,10 +695,13 @@ uiTest('悬浮播放器三种样式切换保留音频、进度和搜索，记住
     await page.locator('.acw-float-btn').click();
     const select = page.locator('.acw-style select');
     assert.equal(await select.inputValue(), 'breeze');
-    await page.locator('.acw-controls [aria-label="调节音量"]').click();
-    await page.locator('.acw-volume-pop input').press('End');
-    await page.locator('.acw-volume-pop input').press('Escape');
-    assert.equal(await page.locator('.acw-volume-pop').count(), 0);
+    assert.equal(await page.locator('.acw-card [aria-label="调节音量"], .acw-volume-pop').count(), 0);
+    const centerOffset = await page.locator('.acw-card').evaluate(card => {
+      const play = card.querySelector('.acw-ctl-play').getBoundingClientRect();
+      const box = card.getBoundingClientRect();
+      return Math.abs(play.left + play.width / 2 - box.left - box.width / 2);
+    });
+    assert.ok(centerOffset < 1, '移除音量后播放按钮仍居中');
     await page.locator('.acw-search-input').fill('两难');
     await page.waitForFunction(() => document.querySelectorAll('.acw-row').length === 2);
     for (const layout of ['stack', 'vista', 'breeze', 'stack']) {
@@ -773,4 +776,41 @@ uiTest('播放中切换到影视：长曲名适配窄屏，取消继续播放，
   } finally {
     await context.close();
   }
+});
+
+uiTest('进入歌单详情后缩放不加载隐藏目录，影视期间隐藏悬浮歌词', async () => {
+  const { context, page, errors } = await openUiPage(browser, reactBundle, { harnessOptions: { playlistTotal: 400 } });
+  try {
+    await page.evaluate(() => { window.__harness.mountMain(); window.__harness.renderOverlays(); });
+    await playFirstTrack(page);
+    await page.setViewportSize({ width: 1100, height: 780 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.deepEqual(await page.evaluate(() => window.__harness.calls.filter(([name]) => name === 'playlists').map(([, input]) => input.page)), [1]);
+    await page.locator('.ac-lyric-toggle').click();
+    await page.waitForSelector('.audio-cinema-lyric-float');
+    await page.locator('.ac-toolbar button[data-nav="film"]').click();
+    await page.locator('.ac-confirm-dialog .is-primary').click();
+    await page.waitForSelector('.af-root');
+    await page.waitForSelector('.audio-cinema-lyric-float', { state: 'detached' });
+    assert.equal(await page.locator('audio').evaluate(el => el.paused), true);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+uiTest('主面板清空搜索后浮窗同步清空关键词和加载提示', async () => {
+  const { context, page, errors } = await openUiPage(browser, reactBundle);
+  try {
+    await page.evaluate(() => window.__harness.setActivePanel('other'));
+    await page.locator('.acw-float-btn').click();
+    await page.locator('.acw-search-input').fill('测试曲');
+    await page.waitForSelector('.acw-row');
+    await page.evaluate(() => { window.__harness.setActivePanel('audio-cinema'); window.__harness.mountMain(); });
+    await page.locator('.ac-search-input').fill('');
+    await page.waitForSelector('.ac-playlist-row');
+    await page.evaluate(() => { window.__harness.unmountMain(); window.__harness.setActivePanel('other'); });
+    await page.locator('.acw-float-btn').click();
+    assert.equal(await page.locator('.acw-search-input').inputValue(), '');
+    assert.doesNotMatch(await page.locator('.acw-list').textContent(), /正在搜索/);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
 });
