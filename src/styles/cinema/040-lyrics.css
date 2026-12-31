@@ -1,0 +1,50 @@
+/* ---------- 歌词浮层 ---------- */
+.ac-lyrics-overlay { position: absolute; inset: 0; z-index: 40; display: grid; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); overflow: hidden; color: #fff; background: linear-gradient(135deg, #24324a 0%, #1c2a40 55%, #2b3c56 100%); }
+.ac-lyric-bg { position: absolute; inset: -48px; z-index: 0; background-size: cover; background-position: center; filter: blur(42px) brightness(.52) saturate(1.25); transform: scale(1.18); }
+.ac-lyric-content { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 56px; padding: 52px 64px 24px; }
+.ac-overlay-close { position: absolute; top: 16px; right: 18px; z-index: 3; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: none; border-radius: 50%; background: rgba(255, 255, 255, .14); color: #fff; cursor: pointer; transition: background .15s ease; }
+.ac-overlay-close:hover { background: rgba(255, 255, 255, .28); }
+.ac-lyric-left { display: flex; flex-direction: column; align-items: center; flex: 0 0 auto; width: 250px; max-width: 40%; }
+.ac-lyric-disc { position: relative; width: min(210px, 40cqh); max-width: 100%; aspect-ratio: 1 / 1; border-radius: 50%; overflow: hidden; background: radial-gradient(circle at 30% 30%, #5b8ce8, #2a4675); border: 10px solid rgba(255, 255, 255, .1); box-shadow: 0 14px 44px rgba(0, 0, 0, .38); }
+.ac-lyric-disc img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.ac-lyric-disc.is-spinning { animation: ac-rot 24s linear infinite; }
+.ac-lyric-disc-hole { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: rgba(20,35,64, .88); border: 4px solid rgba(255, 255, 255, .22); }
+.ac-lyric-title { margin-top: 18px; font-size: 18px; font-weight: 600; text-align: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-lyric-artist { margin-top: 5px; font-size: 13px; color: rgba(255, 255, 255, .72); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-lyric-right { flex: 1 1 auto; min-width: 0; max-width: 580px; height: 100%; overflow-y: auto; padding-inline: 12px; scrollbar-width: none; -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 14%, #000 86%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 14%, #000 86%, transparent 100%); }
+.ac-lyric-right::before, .ac-lyric-right::after { content: ""; display: block; height: calc(50% - 24px); }
+.ac-lyric-right::-webkit-scrollbar { display: none; }
+.ac-lyric-line { padding: 9px 0; font-size: 16px; line-height: 1.5; text-align: center; color: rgba(255, 255, 255, .56); transition: color .2s ease, font-size .2s ease; }
+.ac-lyric-line.is-past { color: rgba(255, 255, 255, .3); }
+.ac-lyric-line.is-current { color: #fff; font-size: 20px; font-weight: 700; text-shadow: 0 2px 14px rgba(0, 0, 0, .38); }
+.ac-lyric-hint { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 48px 0; color: rgba(255, 255, 255, .82); font-size: 14px; text-align: center; line-height: 1.7; }
+@keyframes ac-rot { to { transform: rotate(360deg); } }
+
+/* 歌词页复用播放条，宽屏的歌曲信息已在唱片下方显示。 */
+.ac-root .ac-lyrics-overlay .ac-playbar {
+  z-index: 1; height: auto; padding-block: 12px 18px;
+  border-top-color: rgba(255,255,255,.1); background: rgba(8,16,34,.38);
+}
+.ac-root .ac-lyrics-overlay .ac-vol-pop { background: rgba(16, 28, 50, .88); border-color: rgba(255, 255, 255, .16); box-shadow: 0 10px 28px rgba(0, 0, 0, .4); }
+.ac-root .ac-lyrics-overlay .ac-vol-value { color: rgba(255, 255, 255, .8); }
+.ac-root .ac-lyrics-overlay .ac-vol-mute { color: rgba(255, 255, 255, .75); }
+.ac-root .ac-lyrics-overlay .ac-vol-mute:hover { background: rgba(255, 255, 255, .16); color: #fff; }
+.ac-root .ac-lyrics-overlay .ac-vol-mute.is-muted { color: #ffaba5; }
+.ac-root .ac-lyrics-overlay :is(.ac-bar-title, .ac-ctl) { color: #fff; }
+.ac-root .ac-lyrics-overlay :is(.ac-bar-artist, .ac-time) { color: rgba(255,255,255,.8); }
+.ac-root .ac-lyrics-overlay .ac-time.is-error-text { color: #ffaba5; }
+.ac-root .ac-lyrics-overlay .ac-ctl.is-on { color: #90bcff; }
+.ac-root .ac-lyrics-overlay .ac-ctl:not(.ac-ctl-play):is(:hover, .is-lit) { background: rgba(255,255,255,.16); }
+.ac-root .ac-lyrics-overlay .ac-ctl.ac-ctl-small.is-lit { color: #fff; background: rgba(118, 170, 255, .34); }
+.ac-root .ac-lyrics-overlay .ac-progress {
+  background: linear-gradient(to right, #76aaff var(--fill), rgba(255,255,255,.26) var(--fill));
+}
+.ac-root .ac-lyrics-overlay .ac-volume {
+  background: linear-gradient(to top, #76aaff var(--fill), rgba(255,255,255,.26) var(--fill));
+}
+@container cinema (width > 665px) {
+  .ac-lyrics-overlay .ac-playbar { grid-template-columns: 1fr minmax(220px, 1.5fr) 1fr; }
+  .ac-lyrics-overlay .ac-bar-left { display: none; }
+  .ac-lyrics-overlay .ac-bar-center { grid-column: 2; }
+}
+

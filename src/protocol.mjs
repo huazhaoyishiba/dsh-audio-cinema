@@ -157,7 +157,12 @@ function playlistId(value) {
 
 export function parsePlaylistInput(value) {
   object(value, '歌单参数');
-  return { id: playlistId(value.id), page: int(value.page, '页码', 1, 1000, 1) };
+  const out = { id: playlistId(value.id), page: int(value.page, '页码', 1, 1000, 1) };
+  if (value.provider !== undefined && value.provider !== null && value.provider !== '') {
+    if (typeof value.provider !== 'string' || !/^[a-z0-9_-]{1,16}$/i.test(value.provider)) throw new TypeError('平台编号无效');
+    out.provider = value.provider;
+  }
+  return out;
 }
 
 function parsePlaylistList(value) {
@@ -170,34 +175,59 @@ function parsePlaylistList(value) {
   }));
 }
 
-export function parseRecommendInput(value) {
-  if (value === undefined || value === null) return {};
-  object(value, '推荐参数');
-  const out = {};
-  if (value.provider !== undefined && value.provider !== null && value.provider !== '') {
-    out.provider = text(value.provider, '平台', 1, 64);
-  }
-  if (value.category !== undefined && value.category !== null && value.category !== '') {
-    out.category = text(value.category, '推荐分类', 1, 32);
-  }
-  return out;
+function parsePlaylistPage(value) {
+  object(value, '歌单分页');
+  return {
+    items: parsePlaylistList(value.items),
+    page: int(value.page, '页码', 1, 1000, 1),
+    hasMore: value.hasMore === true,
+    total: int(value.total, '歌单总数', 0, Number.MAX_SAFE_INTEGER, 0),
+  };
 }
 
-export function parseRecommendResult(value) {
-  const base = parseSearchResult(value);
-  if (!Array.isArray(value.categories) || value.categories.length > 20) throw new TypeError('推荐分类无效');
-  const categories = value.categories.map((entry) => {
-    object(entry, '推荐分类');
-    return {
-      id: text(entry.id, '分类编号', 1, 32),
-      name: text(entry.name, '分类名称', 1, 40),
-    };
+/** 平台能力声明：分类编号、排序语义与文案由宿主适配模块提供并经快照传给界面。 */
+export function parsePlatformCapabilities(value) {
+  if (!Array.isArray(value) || value.length > 20) throw new TypeError('平台能力声明无效');
+  return value.map((item) => {
+    object(item, '平台能力');
+    if (typeof item.id !== 'string' || !/^[a-z0-9_-]{1,16}$/i.test(item.id)) throw new TypeError('平台编号无效');
+    const out = { id: item.id, playlists: null };
+    if (item.playlists !== undefined && item.playlists !== null) {
+      object(item.playlists, '歌单能力');
+      const rawGroups = Array.isArray(item.playlists.groups) ? item.playlists.groups : [];
+      if (rawGroups.length > 30) throw new TypeError('歌单分类过多');
+      const groups = rawGroups.map((group) => {
+        object(group, '歌单分类');
+        if (!Array.isArray(group.tags) || group.tags.length > 200) throw new TypeError('歌单分类标签无效');
+        return {
+          label: text(group.label, '分类名称', 1, 40),
+          tags: group.tags.map((tag) => {
+            object(tag, '分类标签');
+            return { id: playlistId(tag.id), name: text(tag.name, '标签名称', 1, 40) };
+          }),
+        };
+      });
+      const rawSorts = Array.isArray(item.playlists.sorts) ? item.playlists.sorts : [];
+      if (rawSorts.length > 10) throw new TypeError('歌单排序能力过多');
+      const sorts = rawSorts.map((sort) => {
+        object(sort, '排序能力');
+        return {
+          id: text(sort.id, '排序编号', 1, 20),
+          label: text(sort.label, '排序名称', 1, 20),
+          basis: text(sort.basis, '排序依据', 1, 20),
+          orderText: optionalText(sort.orderText, '排序说明', 60),
+          title: optionalText(sort.title, '排序提示', 200),
+        };
+      });
+      out.playlists = {
+        pageSize: int(item.playlists.pageSize, '每页数量', 1, 200, 80),
+        defaultSort: optionalText(item.playlists.defaultSort, '默认排序', 20) || (sorts[0]?.id || ''),
+        groups,
+        sorts,
+      };
+    }
+    return out;
   });
-  return {
-    ...base,
-    categories,
-    category: optionalText(value.category, '当前分类', 32),
-  };
 }
 
 export function parseResolveInput(value) {
@@ -245,7 +275,7 @@ export function parseSnapshot(value) {
     object(source, '音源');
     if (typeof source.id !== 'string' || typeof source.name !== 'string' || !Array.isArray(source.qualitys) || !Array.isArray(source.providers)) throw new TypeError('音源信息无效');
   }
-  return value;
+  return { ...value, platforms: parsePlatformCapabilities(value.platforms === undefined ? [] : value.platforms) };
 }
 
 // ── 影视模块校验器 ─────────────────────────────────────────────
@@ -460,9 +490,8 @@ const METHODS = [
   { method: 'state', parameters: [], result: ['state:result', parseSnapshot] },
   { method: 'action', parameters: [['input', parseAction]], result: ['action:result', parseSnapshot] },
   { method: 'search', parameters: [['input', parseSearchInput]], result: ['search:result', parseSearchResult] },
-  { method: 'playlists', parameters: [['input', parsePlaylistInput]], result: ['playlists:result', parsePlaylistList] },
+  { method: 'playlists', parameters: [['input', parsePlaylistInput]], result: ['playlists:result', parsePlaylistPage] },
   { method: 'playlistTracks', parameters: [['input', parsePlaylistInput]], result: ['playlistTracks:result', parseSearchResult] },
-  { method: 'recommend', parameters: [['input', parseRecommendInput]], result: ['recommend:result', parseRecommendResult] },
   { method: 'resolve', parameters: [['input', parseResolveInput]], result: ['resolve:result', parseResolveResult] },
   { method: 'lyric', parameters: [['input', parseLyricInput]], result: ['lyric:result', parseLyricResult] },
   { method: 'exportSources', parameters: [], result: ['exportSources:result', parseSourceExport] },

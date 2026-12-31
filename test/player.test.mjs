@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlayer, parseLrc } from '../src/player.mjs';
+import { createPlayer, parseLrc, shouldBufferAudioSource } from '../src/player.mjs';
 
 const STREAM = `/audio-cinema/stream/${'a'.repeat(32)}`;
 
@@ -78,6 +78,13 @@ test('parseLrc：多时间戳、offset、元数据与纯文本', () => {
   assert.deepEqual(lines.map((line) => [line.time, line.text]), [[4.7, '前奏'], [9.5, '副歌'], [80, '副歌']]);
   assert.deepEqual(parseLrc(''), []);
   assert.deepEqual(parseLrc('只有一行歌词\n第二行'), [{ time: -1, text: '只有一行歌词' }, { time: -1, text: '第二行' }]);
+});
+
+test('播放器：只有非 HTTP(S) 页面协议需要整段缓存音频', () => {
+  assert.equal(shouldBufferAudioSource('http:'), false);
+  assert.equal(shouldBufferAudioSource('https:'), false);
+  assert.equal(shouldBufferAudioSource('dsh-app:'), true);
+  assert.equal(shouldBufferAudioSource(''), false);
 });
 
 test('播放器：初始化、搜索、追加分页与状态同步', async () => {
@@ -486,4 +493,83 @@ test('播放进度只通知需要进度的订阅者，普通更新仍通知所�
   player.setView('history');
   assert.deepEqual([page, bar], [1, 3]);
   stop();
+});
+
+test('播放器：桌面自定义协议下缓存为 Blob 后快进与快退保持目标位置', async (t) => {
+  const { rpc } = makeRpc();
+  const audio = fakeAudio();
+  const previousWindow = globalThis.window;
+  const previousFetch = globalThis.fetch;
+  const fetched = [];
+  globalThis.window = { location: { protocol: 'dsh-app:' } };
+  globalThis.fetch = async (url, options) => {
+    fetched.push({ url, options });
+    return new Response(new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/mpeg' }), {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg' },
+    });
+  };
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;
+    globalThis.fetch = previousFetch;
+  });
+  const player = createPlayer({ rpc, audio });
+  t.after(player.bind());
+  await player.init();
+  player.state.queue = [trackA, trackB];
+
+  await player.playAt(0);
+  assert.equal(fetched.length, 1);
+  assert.equal(fetched[0].url, STREAM);
+  assert.equal(fetched[0].options.cache, 'no-store');
+  assert.ok(fetched[0].options.signal instanceof AbortSignal);
+  assert.match(audio.src, /^blob:/, '桌面协议交给音频元素的是可寻址的 Blob URL');
+
+  audio.duration = 226;
+  audio.emit('playing');
+  player.seek(90);
+  assert.equal(audio.currentTime, 90);
+  assert.equal(player.state.position, 90);
+  player.seek(30);
+  assert.equal(audio.currentTime, 30);
+  assert.equal(player.state.position, 30);
+
+  const firstBlob = audio.src;
+  await player.playAt(1);
+  assert.equal(fetched.length, 2);
+  assert.notEqual(audio.src, firstBlob, '切歌重新缓存并替换旧 Blob URL');
+});
+
+test('播放器：桌面缓存音频期间暂停会取消下载且不开始播放', async (t) => {
+  const { rpc } = makeRpc();
+  const audio = fakeAudio();
+  const previousWindow = globalThis.window;
+  const previousFetch = globalThis.fetch;
+  let aborted = false;
+  globalThis.window = { location: { protocol: 'dsh-app:' } };
+  globalThis.fetch = (url, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => {
+      aborted = true;
+      const error = new Error('aborted');
+      error.name = 'AbortError';
+      reject(error);
+    }, { once: true });
+  });
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;
+    globalThis.fetch = previousFetch;
+  });
+  const player = createPlayer({ rpc, audio });
+  t.after(player.bind());
+  await player.init();
+  player.state.queue = [trackA];
+
+  const job = player.playAt(0);
+  await settle();
+  assert.equal(aborted, false);
+  player.pause();
+  await job;
+  assert.equal(aborted, true);
+  assert.equal(audio.src, '');
+  assert.equal(player.state.status, 'idle');
 });

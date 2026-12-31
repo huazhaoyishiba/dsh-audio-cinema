@@ -1,0 +1,133 @@
+/* ================= 设置内嵌：音源 / 站点管理 ================= */
+.ac-settings-layer {
+  --ac-set-danger: #b4473e; --ac-set-danger-bg: rgba(191, 75, 60, .09);
+  --ac-set-ok: #2f7a57; --ac-set-ok-bg: rgba(47, 122, 87, .1);
+  --ac-set-warn: #8a5a12; --ac-set-warn-bg: rgba(180, 120, 20, .12);
+}
+body[data-ds-dark-theme] .ac-settings-layer {
+  --ac-set-danger: #ff9d8f; --ac-set-danger-bg: rgba(191, 75, 60, .16);
+  --ac-set-ok: #8fd6ae; --ac-set-ok-bg: rgba(60, 160, 110, .16);
+  --ac-set-warn: #f0c27a; --ac-set-warn-bg: rgba(242, 185, 92, .14);
+}
+.ac-settings-sheet.is-manager { width: min(680px, 100%); height: 100%; overflow: hidden; }
+.ac-settings-sheet.is-manager .ac-settings-head { flex: 0 0 auto; }
+.ac-settings-body.ac-manager-view { flex: 1 1 auto; min-height: 0; gap: 0; overflow: hidden; }
+.ac-settings-body.ac-manager-view > .ac-source-manager,
+.ac-settings-body.ac-manager-view > .af-sources-embedded { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; gap: 0; }
+.ac-settings-body.ac-manager-view .ac-manager-bar { flex: 0 0 auto; margin-bottom: 0; padding-bottom: 12px; }
+.ac-manager-scroll {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding-right: 6px; scrollbar-width: thin; scrollbar-color: rgba(37,99,235,.28) transparent;
+}
+.ac-settings-body.ac-manager-view .af-sources-embedded > .ac-manager-scroll { display: flex; flex-direction: column; gap: 10px; }
+.ac-manager-loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 34px 12px; color: var(--ac-set-sub); font-size: 13px; }
+.ac-manager-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.ac-manager-summary { min-width: 0; flex: 1 1 220px; display: flex; flex-direction: column; gap: 3px; }
+.ac-manager-summary strong { font-size: 13px; font-weight: 650; line-height: 1.45; color: var(--ac-set-ink); }
+.ac-manager-actions { display: flex; align-items: center; justify-content: flex-end; flex: 0 0 auto; flex-wrap: wrap; gap: 8px; }
+.ac-manager-toggle { flex: 0 0 auto; }
+.ac-manager-import { margin: 0 0 12px; padding: 0 14px; border: 1px solid var(--ac-set-line); border-radius: 13px; background: var(--ac-set-card); }
+.ac-manager-empty { padding: 22px 16px; border: 1px dashed var(--ac-set-control-border); border-radius: 12px; text-align: center; font-size: 12.5px; line-height: 1.7; color: var(--ac-set-sub); }
+
+/* 内嵌导入表单：缩小留白，颜色跟随设置面板而不是主页面 */
+.ac-settings-layer .ac-manager-import .ac-import { width: 100%; margin: 0; padding: 14px 0 12px; color: var(--ac-set-ink); }
+.ac-settings-layer .ac-manager-import .ac-import h2 { font-size: 16px; color: var(--ac-set-ink); letter-spacing: .2px; }
+.ac-settings-layer .ac-manager-import .ac-import p { margin: 5px 0 11px; font-size: 12px; line-height: 1.55; color: var(--ac-set-sub); }
+.ac-settings-layer .ac-manager-import .ac-methods { height: 32px; margin-bottom: 10px; gap: 22px; }
+.ac-settings-layer .ac-manager-import .ac-methods button { padding: 0 2px; border: 0; background: transparent; color: var(--ac-set-sub); font-family: inherit; font-size: 12.5px; cursor: pointer; }
+.ac-settings-layer .ac-manager-import .ac-methods button[aria-pressed="true"] { color: var(--ac-set-mark-ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ac-set-primary); }
+.ac-settings-layer .ac-manager-import .ac-methods button:disabled { opacity: .55; cursor: not-allowed; }
+.ac-settings-layer .ac-manager-import .ac-drop,
+.ac-settings-layer .ac-manager-import .ac-fields { min-height: 138px; padding: 12px; border: 1px solid var(--ac-set-control-border); border-radius: 11px; background: var(--ac-set-control); color: var(--ac-set-ink); }
+.ac-settings-layer .ac-manager-import .ac-drop { border-style: dashed; }
+.ac-settings-layer .ac-manager-import .ac-drop strong { margin: 6px 0 3px; font-size: 13px; color: var(--ac-set-ink); }
+.ac-settings-layer .ac-manager-import .ac-drop > .ac-icon,
+.ac-settings-layer .ac-manager-import .ac-drop > .af-icon,
+.ac-settings-layer .ac-manager-import .ac-drop > span { color: var(--ac-set-mark-ink); }
+.ac-settings-layer .ac-manager-import .ac-import small { font-size: 11.5px; line-height: 1.5; color: var(--ac-set-sub); }
+.ac-settings-layer .ac-manager-import .ac-import > small { margin-top: 10px; }
+.ac-settings-layer .ac-manager-import .ac-drop-actions { margin-top: 10px; gap: 8px; }
+.ac-settings-layer .ac-manager-import .ac-import .ac-btn { height: 32px; padding: 0 14px; border-radius: 8px; font-family: inherit; font-size: 12.5px; cursor: pointer; }
+.ac-settings-layer .ac-manager-import .ac-btn-primary { border-color: var(--ac-set-primary); background: var(--ac-set-primary); color: #fff; }
+.ac-settings-layer .ac-manager-import .ac-btn-primary:hover:not(:disabled) { border-color: var(--ac-set-primary-hover); background: var(--ac-set-primary-hover); }
+.ac-settings-layer .ac-manager-import .ac-btn-ghost { border-color: var(--ac-set-control-border); background: var(--ac-set-surface); color: var(--ac-set-ink); }
+.ac-settings-layer .ac-manager-import .ac-btn-ghost:hover:not(:disabled) { background: var(--ac-set-hover); }
+.ac-settings-layer .ac-manager-import .ac-fields { gap: 10px; }
+.ac-settings-layer .ac-manager-import .ac-input,
+.ac-settings-layer .ac-manager-import .ac-textarea { padding: 9px 11px; border: 1px solid var(--ac-set-control-border); border-radius: 9px; background: var(--ac-set-surface); color: var(--ac-set-ink); font: inherit; font-size: 12.5px; }
+.ac-settings-layer .ac-manager-import .ac-textarea { min-height: 104px; }
+.ac-settings-layer .ac-manager-import .ac-input::placeholder,
+.ac-settings-layer .ac-manager-import .ac-textarea::placeholder { color: var(--ac-set-sub); opacity: .76; }
+.ac-settings-layer .ac-manager-import .ac-input:focus,
+.ac-settings-layer .ac-manager-import .ac-textarea:focus { outline: none; border-color: var(--ac-set-primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .14); }
+
+/* 音乐音源卡片：沿用结构，用设置面板的亮/暗色变量着色 */
+.ac-settings-layer .ac-source-manager .ac-source-grid { gap: 10px; margin-top: 0; }
+.ac-settings-layer .ac-source-manager .ac-source-card { padding: 13px 14px; border-color: var(--ac-set-line); background: var(--ac-set-card); color: var(--ac-set-ink); }
+.ac-settings-layer .ac-source-manager .ac-source-card.is-active { border-color: var(--ac-set-primary); background: var(--ac-set-card); box-shadow: inset 3px 0 0 var(--ac-set-primary); }
+.ac-settings-layer .ac-source-manager .ac-source-name { font-size: 14px; color: var(--ac-set-ink); }
+.ac-settings-layer .ac-source-manager .ac-source-desc { margin-top: 5px; font-size: 12px; line-height: 1.6; color: var(--ac-set-sub); }
+.ac-settings-layer .ac-source-manager .ac-source-meta-row { gap: 6px; margin-top: 7px; }
+.ac-settings-layer .ac-source-manager .ac-meta-label { color: var(--ac-set-sub); }
+.ac-settings-layer .ac-source-manager .ac-source-origin { min-width: 0; max-width: 100%; color: var(--ac-set-sub); font-size: 12px; }
+.ac-settings-layer .ac-source-manager .ac-tag { border-color: var(--ac-set-line); background: var(--ac-set-control); color: var(--ac-set-sub); }
+.ac-settings-layer .ac-source-manager .ac-badge { border-color: var(--ac-set-line); background: var(--ac-set-control); color: var(--ac-set-sub); }
+.ac-settings-layer .ac-source-manager .ac-badge.ac-badge-active { border-color: var(--ac-set-primary); background: var(--ac-set-primary); color: #fff; }
+.ac-settings-layer .ac-source-manager .ac-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px; padding: 0 12px; border: 1px solid var(--ac-set-control-border); border-radius: 8px; font-family: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .15s ease, color .15s ease, border-color .15s ease; }
+.ac-settings-layer .ac-source-manager .ac-btn-sm { height: 30px; padding: 0 10px; font-size: 12px; }
+.ac-settings-layer .ac-source-manager .ac-btn-primary { border-color: var(--ac-set-primary); background: var(--ac-set-primary); color: #fff; }
+.ac-settings-layer .ac-source-manager .ac-btn-primary:hover:not(:disabled) { border-color: var(--ac-set-primary-hover); background: var(--ac-set-primary-hover); color: #fff; }
+.ac-settings-layer .ac-source-manager .ac-btn-ghost { background: var(--ac-set-control); color: var(--ac-set-ink); }
+.ac-settings-layer .ac-source-manager .ac-btn-ghost:hover:not(:disabled) { border-color: var(--ac-set-primary); background: var(--ac-set-hover); color: var(--ac-set-mark-ink); }
+.ac-settings-layer .ac-source-manager .ac-source-actions .ac-btn-ghost:hover:not(:disabled) { border-color: var(--ac-set-danger); background: var(--ac-set-danger-bg); color: var(--ac-set-danger); }
+.ac-settings-layer .ac-source-manager .ac-btn:disabled { opacity: .55; cursor: not-allowed; }
+.ac-settings-layer .ac-source-manager .ac-manager-toggle.ac-btn,
+.ac-settings-layer .ac-source-manager .ac-manager-export.ac-btn { height: 34px; padding: 0 13px; font-size: 12.5px; }
+
+/* 影视站点列表嵌入设置：把影视变量映射到当前设置面板调色板 */
+.ac-settings-layer .af-sources-embedded {
+  --af-panel: var(--ac-set-card);
+  --af-panel-2: var(--ac-set-hover);
+  --af-line: var(--ac-set-line);
+  --af-line-strong: var(--ac-set-control-border);
+  --af-text: var(--ac-set-ink);
+  --af-sub: var(--ac-set-sub);
+  --af-accent-bright: var(--ac-set-primary);
+  --af-accent-soft: var(--ac-set-mark);
+  --af-danger: var(--ac-set-danger);
+  --ac-field: var(--ac-set-control);
+  --ac-primary-deep: var(--ac-set-mark-ink);
+  gap: 10px; padding-top: 0;
+}
+.ac-settings-layer .af-sources-embedded .af-site-list { gap: 8px; }
+.ac-settings-layer .af-sources-embedded .af-site { padding: 12px 14px; border-color: var(--ac-set-line); background: var(--ac-set-card); }
+.ac-settings-layer .af-sources-embedded .af-site:hover { border-color: var(--ac-set-control-border); background: var(--ac-set-card); }
+.ac-settings-layer .af-sources-embedded .af-site.is-current { border-color: var(--ac-set-primary); background: var(--ac-set-card); box-shadow: inset 3px 0 0 var(--ac-set-primary); }
+.ac-settings-layer .af-sources-embedded .af-site-name { color: var(--ac-set-ink); }
+.ac-settings-layer .af-sources-embedded .af-site-api { color: var(--ac-set-sub); }
+.ac-settings-layer .af-sources-embedded .af-site-warn { color: var(--ac-set-danger); }
+.ac-settings-layer .af-sources-embedded .af-badge { border-color: var(--ac-set-line); background: var(--ac-set-control); color: var(--ac-set-sub); }
+.ac-settings-layer .af-sources-embedded .af-badge.is-green { border-color: transparent; background: var(--ac-set-mark); color: var(--ac-set-mark-ink); }
+.ac-settings-layer .af-sources-embedded .af-badge.is-gold { border-color: transparent; background: var(--ac-set-mark); color: var(--ac-set-mark-ink); }
+.ac-settings-layer .af-sources-embedded .af-badge.is-red { border-color: transparent; background: var(--ac-set-danger-bg); color: var(--ac-set-danger); }
+.ac-settings-layer .af-sources-embedded .af-badge.is-dim { border-color: var(--ac-set-line); background: transparent; color: var(--ac-set-sub); }
+.ac-settings-layer .af-sources-embedded .af-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--ac-set-control-border); border-radius: 8px; font-family: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .15s ease, color .15s ease, border-color .15s ease; }
+.ac-settings-layer .af-sources-embedded .af-btn.is-primary { border-color: var(--ac-set-primary); background: var(--ac-set-primary); color: #fff; }
+.ac-settings-layer .af-sources-embedded .af-btn.is-primary:hover:not(:disabled) { border-color: var(--ac-set-primary-hover); background: var(--ac-set-primary-hover); color: #fff; filter: none; }
+.ac-settings-layer .af-sources-embedded .af-btn.is-ghost { border-color: var(--ac-set-control-border); background: var(--ac-set-control); color: var(--ac-set-ink); }
+.ac-settings-layer .af-sources-embedded .af-btn.is-ghost:hover:not(:disabled) { border-color: var(--ac-set-primary); background: var(--ac-set-hover); color: var(--ac-set-mark-ink); }
+.ac-settings-layer .af-sources-embedded .af-btn.is-danger { border-color: var(--ac-set-danger); background: var(--ac-set-danger-bg); color: var(--ac-set-danger); }
+.ac-settings-layer .af-sources-embedded .af-btn.is-danger:hover:not(:disabled) { background: var(--ac-set-danger-bg); }
+.ac-settings-layer .af-sources-embedded .ac-manager-toggle,
+.ac-settings-layer .af-sources-embedded .ac-manager-export { height: 34px; padding: 0 13px; font-size: 12.5px; }
+.ac-settings-layer .af-sources-embedded .af-btn:disabled { opacity: .55; cursor: not-allowed; }
+.ac-settings-layer .af-sources-embedded .af-site-actions .af-btn:not(.is-danger):last-child:hover { border-color: var(--ac-set-danger); background: var(--ac-set-danger-bg); color: var(--ac-set-danger); }
+.ac-settings-layer .af-sources-embedded .af-btn:focus-visible,
+.ac-settings-layer .ac-source-manager button:focus-visible,
+.ac-settings-layer .ac-manager-import button:focus-visible { outline: 2px solid var(--ac-set-primary); outline-offset: 2px; }
+
+@container cinema (max-width: 720px) {
+  .ac-settings-sheet.is-manager { padding: 18px 16px 14px; }
+  .ac-manager-import { padding: 0 12px; }
+  .ac-settings-layer .af-sources-embedded .af-site { gap: 10px; padding: 11px 12px; }
+}

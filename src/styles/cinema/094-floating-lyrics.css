@@ -1,0 +1,59 @@
+/* ---------- 悬浮歌词：仿 QQ 音乐桌面歌词——平时完全透明；悬停时出现半透明底板，图标工具条居中排在歌词上方 ---------- */
+.audio-cinema-lyric-float {
+  pointer-events: auto; position: fixed; z-index: 1300;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  /* 固定卡片宽度，不随歌词长短伸缩；窄窗口时贴到视口两侧留 12px */
+  width: min(560px, calc(100vw - 24px)); box-sizing: border-box; padding: 6px 16px 8px;
+  background: transparent; border: 1px solid transparent; border-radius: 14px; box-shadow: none;
+  color: #fff; font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased; user-select: none; cursor: grab; touch-action: none;
+  transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease;
+  animation: aclf-in .2s ease;
+}
+@keyframes aclf-in { from { opacity: 0; } to { opacity: 1; } }
+.audio-cinema-lyric-float *, .audio-cinema-lyric-float *::before, .audio-cinema-lyric-float *::after { box-sizing: border-box; }
+.audio-cinema-lyric-float:active { cursor: grabbing; }
+.audio-cinema-lyric-float:hover, .audio-cinema-lyric-float:focus-within {
+  background-color: rgba(12, 20, 36, .55); border-color: rgba(255, 255, 255, .12);
+  box-shadow: 0 10px 28px rgba(4, 10, 24, .28);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+/* 顶部图标工具条：平时隐藏但保留高度（歌词不跳动），悬停时淡入，悬停时可点 */
+.aclf-bar { display: flex; align-items: center; justify-content: center; gap: 2px; height: 28px; flex: 0 0 auto; opacity: 0; pointer-events: none; transition: opacity .15s ease; }
+.audio-cinema-lyric-float:hover .aclf-bar, .audio-cinema-lyric-float:focus-within .aclf-bar { opacity: 1; pointer-events: auto; }
+.aclf-brand { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-right: 4px; flex: 0 0 auto; border-radius: 50%; background: rgba(255, 255, 255, .18); color: rgba(255, 255, 255, .9); }
+.aclf-brand svg { display: block; }
+.aclf-bar-sep { width: 1px; height: 14px; margin: 0 5px; flex: 0 0 auto; background: rgba(255, 255, 255, .24); }
+.aclf-tool-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; flex: 0 0 auto;
+  border: 0; border-radius: 50%; background: transparent; color: rgba(236, 242, 252, .82); cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.aclf-tool-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .18); color: #fff; }
+.aclf-tool-btn:active:not(:disabled) { background: rgba(255, 255, 255, .26); }
+.aclf-tool-btn:disabled { opacity: .35; cursor: default; }
+.aclf-fs-btn { font: inherit; font-size: 12.5px; font-weight: 700; letter-spacing: -.3px; line-height: 1; }
+.aclf-tool-btn:focus-visible { outline: 2px solid rgba(120, 170, 255, .7); outline-offset: 1px; }
+.aclf-tool-btn svg { display: block; }
+.aclf-body { flex: 1 1 auto; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+/* 横向留出描边宽度的内边距再用负外边距抵消，避免 overflow:hidden 把文字两侧的描边裁掉 */
+.aclf-line { max-width: calc(100% + .7em); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline: .32em; margin-inline: -.32em; }
+.aclf-current {
+  font-size: var(--aclf-fs, 25px); font-weight: 700; line-height: 1.42; letter-spacing: 1px; color: #fff;
+  -webkit-text-stroke: .16em rgba(6, 12, 26, .82); paint-order: stroke fill;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .45);
+  transition: color .25s ease;
+}
+.audio-cinema-lyric-float.is-playing .aclf-current:not(.is-hint) { color: #7fd2ff; }
+.aclf-current.is-hint { font-size: calc(var(--aclf-fs, 25px) * .64); font-weight: 600; letter-spacing: .5px; color: rgba(255, 255, 255, .96); -webkit-text-stroke-width: .18em; }
+.aclf-next {
+  min-height: 22px; font-size: var(--aclf-ns, 14.5px); font-weight: 600; line-height: 1.5; letter-spacing: .5px;
+  color: rgba(255, 255, 255, .92); -webkit-text-stroke: .207em rgba(6, 12, 26, .72); paint-order: stroke fill;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .45);
+}
+@media (max-width: 520px) {
+  .audio-cinema-lyric-float { padding: 5px 10px 7px; }
+  .aclf-current { -webkit-text-stroke-width: .18em; }
+  .aclf-next { min-height: 20px; }
+}
+

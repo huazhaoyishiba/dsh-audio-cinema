@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { loadControlsModule } from './helpers/load-controls.mjs';
+import { loadUiModule } from './helpers/load-ui.mjs';
 
 // 只展开与设置相关的组件，不运行浏览器副作用。根组件的状态保留到下一次渲染。
 const slots = [];
@@ -18,9 +20,10 @@ globalThis.React = {
     return [slots[id], next => { slots[id] = next; }];
   },
 };
-globalThis.Controls = await import('../src/controls.mjs');
+globalThis.Controls = await loadControlsModule();
+globalThis.FilmPlayer = await import('../src/film-player.mjs');
 globalThis.FilmUI = await import('../src/film-ui.mjs');
-const { CinemaApp } = await import('../src/ui.mjs');
+const { CinemaApp } = await loadUiModule();
 
 function flatten(node) {
   if (!node?.children) return [];

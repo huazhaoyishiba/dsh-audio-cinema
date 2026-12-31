@@ -146,9 +146,6 @@ export class CinemaService {
   playlistTracks(input) {
     return this.engine.playlistTracks(input);
   }
-  recommend(input) {
-    return this.engine.recommend(input ?? {});
-  }
   resolve(input) {
     return this.engine.resolveUrl(input);
   }

@@ -1,4 +1,8 @@
 // 音乐与影视共用导航和导入控件。各模块负责自己的数据与请求。
+// 本模块已迁移为标准 ES 模块：React 由宿主经 require('react') 提供，构建时由 esbuild 打包为独立控件模块。
+import * as React from 'react';
+import ClipLoader from 'react-spinners/esm/ClipLoader.js';
+
 const h = React.createElement;
 const useReactRef = React.useRef;
 

@@ -4,6 +4,15 @@
 const MAX_SAVED_QUEUE = 300;
 const PREFS_KEY = 'audiocinema.player.v1';
 
+/**
+ * DSH 桌面端页面运行在 dsh-app: 自定义协议下，经该协议转发的 <audio> 流拿不到可寻址范围
+ * （seekable 只有 0-0），给 currentTime 赋值会被浏览器钳回 0，表现为快进/拖动后从头播放。
+ * 非 HTTP(S) 环境先把音频完整取成 Blob URL，让播放器获得正常的时间轴；Web 端继续流式播放。
+ */
+export function shouldBufferAudioSource(protocol) {
+  return !!protocol && protocol !== 'http:' && protocol !== 'https:';
+}
+
 /** 解析 LRC 歌词，返回按时间排序的 [{time, text}]；无时间戳时整段作为静态歌词。 */
 export function parseLrc(input) {
   if (typeof input !== 'string' || !input.trim()) return [];
@@ -72,8 +81,22 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   let lyricSeq = 0;
   let failStreak = 0;
   let mediaRequest = null;
+  let loadAbort = null;
+  let mediaObjectUrl = '';
   let toastSeq = 0;
   let prefs = {};
+
+  function abortAudioLoad() {
+    if (!loadAbort) return;
+    try { loadAbort.abort(); } catch { /* 忽略 */ }
+    loadAbort = null;
+  }
+
+  function releaseObjectUrl() {
+    if (!mediaObjectUrl) return;
+    try { URL.revokeObjectURL(mediaObjectUrl); } catch { /* 忽略 */ }
+    mediaObjectUrl = '';
+  }
 
   function subscribe(fn, { progress = true } = {}) {
     const listener = { fn, progress };
@@ -260,6 +283,8 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     if (!track) return;
     const seq = ++resolveSeq;
     mediaRequest = null;
+    abortAudioLoad();
+    releaseObjectUrl();
     audio.pause();
     state.queueIndex = index;
     state.status = 'resolving';
@@ -282,13 +307,32 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     const request = { seq, auto, cached: !refresh && resolved.cached === true };
     mediaRequest = request;
     state.playbackProvider = resolved.provider || track.provider;
+    let sourceUrl = resolved.url;
+    let controller = null;
     try {
-      audio.src = resolved.url;
+      const protocol = typeof window !== 'undefined' && window.location ? window.location.protocol : '';
+      if (shouldBufferAudioSource(protocol)) {
+        controller = new AbortController();
+        loadAbort = controller;
+        const response = await fetch(resolved.url, { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) throw new Error(`音频加载失败（HTTP ${response.status}）`);
+        const blob = await response.blob();
+        if (loadAbort === controller) loadAbort = null;
+        controller = null;
+        if (!blob.size) throw new Error('音频资源为空');
+        if (seq !== resolveSeq || mediaRequest !== request) return;
+        sourceUrl = URL.createObjectURL(blob);
+        mediaObjectUrl = sourceUrl;
+      }
+      if (seq !== resolveSeq || mediaRequest !== request) return;
+      audio.src = sourceUrl;
       audio.currentTime = 0;
       audio.volume = state.volume;
       audio.muted = state.muted;
       await audio.play();
     } catch (error) {
+      if (controller && loadAbort === controller) loadAbort = null;
+      if (error?.name === 'AbortError' || seq !== resolveSeq || mediaRequest !== request) return;
       return mediaFailed(request, error);
     }
     if (mediaRequest !== request) return;
@@ -327,6 +371,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   /** 只暂停音频，不改队列（切到影视播放时调用；回来后点播放即可续播）。 */
   function pause() {
     if (state.status === 'resolving' || state.status === 'error') {
+      abortAudioLoad();
       resolveSeq += 1;
       mediaRequest = null;
       if (state.status === 'resolving') set({ status: 'idle' });
@@ -631,6 +676,8 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     const removingCurrent = index === state.queueIndex;
     state.queue = state.queue.filter((_, i) => i !== index);
     if (!state.queue.length) {
+      abortAudioLoad();
+      releaseObjectUrl();
       resolveSeq += 1; mediaRequest = null;
       audio.pause(); audio.removeAttribute?.('src'); if (audio.load) audio.load();
       state.queueIndex = -1; state.status = 'idle'; state.position = 0; state.duration = 0;
@@ -642,12 +689,17 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     persist(); emit();
   }
 
+  function dispose() {
+    abortAudioLoad();
+    releaseObjectUrl();
+  }
+
   return {
     state, audio, init, bind, subscribe,
     currentTrack, isFavorite, keyOf,
     togglePlay, pause, next, prev, seek, setVolume, toggleMute, cycleMode, setQuality,
     search, cancelSearch, setKeyword, setProvider, setView,
     toggleFavorite, clearHistory, importSource, activateSource, removeSource, openImport,
-    toggleLyrics, toggleFloatLyrics, toggleQueue, removeFromQueue, playList, playAt, toast,
+    toggleLyrics, toggleFloatLyrics, toggleQueue, removeFromQueue, playList, playAt, toast, dispose,
   };
 }

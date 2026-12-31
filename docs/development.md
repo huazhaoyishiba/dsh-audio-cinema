@@ -6,10 +6,12 @@
 
 ```
 浏览器侧（lib/client.js，单文件 bundle，挂载到 DSH main 面板）
-   ├─ 入口壳：client.cjs（插件作用域内共享 <audio>/player；CinemaPanel React 根；FloatingReturn 悬浮播放器；uiPrefs）
+   ├─ 入口壳：client.cjs（插件作用域内共享 <audio>/player；CinemaPanel React 根；uiPrefs；槽位与样式注册）
+   ├─ 工作区浮层：workspace-widgets.mjs（FloatingReturn 悬浮播放器、FloatingLyrics 悬浮歌词、图标）
    ├─ 共用控件：controls.mjs（Toolbar、自绘 Select、SourceImport、ConfirmDialog、OpenSourceCredits）
-   ├─ 音乐 UI：ui.mjs（React，分类歌单 / 搜索 / 歌词 / 队列 / 共用设置，内嵌音源管理）
+   ├─ 音乐 UI：ui.mjs + music-ui/{shared,playlist,views,playbar,settings}.mjs（React，歌单 / 搜索 / 收藏历史 / 播放条歌词 / 设置）
    ├─ 影视 UI：film-ui.mjs（React，首页分类 / 搜索 / 详情 / 自定义视频控制条 / 设置内嵌站点管理，内联 hls.js）
+   ├─ 影视播放控制：film-player.mjs（请求序号、HLS 实例、线路切换、断点续播、历史进度与资源释放）
    └─ 播放控制：player.mjs（<audio>、队列、解析、自动搜索、歌词与队列持久化；框架无关）
           │  ctx.remote.cinema.*   （dsh-typert-protocol / remotes）
           ▼
@@ -27,7 +29,7 @@ Host 侧（src/host.mjs，cordis 插件入口）
 
 - **入口与槽位**：向 `sidebar.panellist` 注册 `id: 'audio-cinema'`、`label: '音影院'` 图标项；页面本体注册到 `main` slot 的同名 key。`main` 是 keyed slot，切到工作区时 `CinemaPanel` 会卸载，但共享 `player` 和 `<audio>` 属于插件注入作用域，重新挂载时复用同一实例，因此后台播放不中断、队列与进度不丢。只有插件停用/卸载时作用域清理才停止音频。插件不修改 DSH 核心代码。
 - **悬浮播放器**：`FloatingReturn` 同样由插件作用域持有，通过 `usePanelInfo` 判断当前面板是否为音影院；仅在离开且开关开启时渲染。拖动使用 Pointer Capture，位置保存在 `localStorage` 并在窗口缩放、展开、收起时夹回可视区域。
-- **RPC 方法**（命名空间 `cinema`）：音乐 `state / action / search / recommend / resolve / lyric`；影视 `filmState / filmAction / filmSearch / filmHome / filmBrowse / filmDetail / filmPlay`。入参和返回值均由 `src/protocol.mjs` 的 Typert codec 校验并限制长度。
+- **RPC 方法**（命名空间 `cinema`）：音乐 `state / action / search / playlists / playlistTracks / resolve / lyric / exportSources`；影视 `filmState / filmAction / filmExportSites / filmSearch / filmHome / filmBrowse / filmDetail / filmPlay`。入参和返回值均由 `src/protocol.mjs` 的 Typert codec 校验并限制长度。
 - **落雪自定义源脚本怎么跑**：脚本在独立 `worker_threads` Worker 的 `vm` 上下文执行（不暴露 `process` / `require` / 文件系统），提供与落雪 2.x preload 一致的 `globalThis.lx` 接口；`lx.request` 回调交由主线程统一出站请求。搜索由插件内置五平台接口补足，播放地址由脚本 `musicUrl` 返回后再经宿主代理成同源流。纯声明式 JSON 配置不执行代码。
 - **媒体代理**：浏览器不直接访问第三方媒体地址，所有出站请求由宿主发起；音乐播放地址用短时效随机票据换流，不把用户配置里的请求头或签名地址暴露给页面。HLS 播放列表和子列表里的 `URI`（子列表、分片、初始化段、`EXT-X-KEY` 密钥）统一改写到同源 `/audio-cinema/film/part/*`，兼容只认特定 Referer/UA 或 CORS 受限的源。
 - **兼容**：宿主侧同时兼容 DSH 0.1.5-rc.1 时代与 0.4.x 的 `webServer.register`（新版 `resource(request) → Response`，旧版 Node `req/res` 处理器双实现）；Web 路由仅暴露带票据/临时 token 的媒体内容。
@@ -45,16 +47,28 @@ src/
     lx-sdk.mjs          五平台曲库搜索与结果归一（源脚本仅提供播放地址解析）
     lx-media.mjs        五平台封面与歌词适配、歌词解码（KRC / 加密 LRC 等）
     lx-playback.mjs     同曲匹配、平台切换、播放地址内存缓存
+    platforms.mjs       平台歌单能力声明与适配器注册（经音乐快照下发）
+    kuwo-charts.mjs     酷我分类歌单/曲目分页适配与 KUWO_PLAYLIST_CAPABILITY
   source-schema.mjs     audiocinema-source 校验与归一化
   template.mjs          {{路径}} 模板与取值
   upstream.mjs          出站请求（超时/大小上限/错误语义）
   player.mjs            浏览器音乐播放控制器（自动搜索、队列、播放、歌词）
-  controls.mjs          共用工具栏、自绘下拉、导入表单、确认框、开源致谢
-  ui.mjs                音乐界面与共用设置面板（React，落雪风格）
+  film-player.mjs       影视播放控制器（播放请求序号、HLS、线路切换、断点续播、资源释放）
+  controls.mjs          共用工具栏、自绘下拉、导入表单、确认框、开源致谢（ES 模块，esbuild 打包）
+  workspace-widgets.mjs 悬浮播放器与悬浮歌词（ES 模块，复用插件作用域内唯一播放器）
+  ui.mjs                音乐界面根组件（CinemaApp / MusicShell，编排 music-ui 组件）
+  music-ui/
+    shared.mjs          图标、时间格式、列表行、基础状态与播放器订阅 hook
+    playlist.mjs        歌单分类、目录卡片/列表、歌单详情
+    views.mjs           搜索、收藏、历史、播放队列、音源管理
+    playbar.mjs         播放条与歌词详情页
+    settings.mjs        音乐/影视共用设置面板
   film-ui.mjs           影视界面（React：首页分类 / 搜索 / 详情 / 自定义视频控制）
-  cinema.css            音乐界面、深色主题、宿主外壳、设置、悬浮播放器与共用样式
-  film.css              影视界面 af-* 样式
-  client.cjs            浏览器入口（共享播放器、悬浮播放器、槽位/样式注册）
+  styles/cinema/        音乐与公共样式，按组件拆分的 17 个有序 CSS 文件
+    000-shared.css      共享焦点色、间距、圆角令牌与基础 focus-visible 规则
+    010-shell.css …     外壳、列表、播放条、歌词、队列、设置、浮层、歌单、深色主题等组件片段
+  film.css              影视界面 af-* 样式（复用 styles/cinema 共享令牌）
+  client.cjs            浏览器入口（共享播放器、uiPrefs、槽位/样式注册，接入工作区浮层）
   film/
     engine.mjs          影视引擎（站点、首页/分类、搜索、详情、播放、历史/收藏）
     cms.mjs             苹果 CMS 公共工具（取文本、拆线路）
@@ -65,7 +79,7 @@ lib/client.js           构建产物（入口 + Player/Controls/UI/FilmUI + 样�
 vendor/hls.min.js       HLS.js 1.x（Apache-2.0，见 vendor/hls.js.LICENSE）
 examples/              可导入的示例配置
 docs/                  音源与影视站点格式说明
-test/                  node --test 单元测试（音乐 / 播放器 / 影视 / 适配器 / 版本等）
+test/                  node --test 单元测试与浏览器播放交互回归（音乐 / 播放器 / 影视 / 适配器 / 版本等）
 scripts/build.mjs      构建 lib/client.js
 scripts/live-source-check.mjs  真实音源可用性冒烟（test:live）
 scripts/host-smoke.mjs  Host 冒烟测试
@@ -95,13 +109,17 @@ scripts/link-dsh.mjs   本地开发时把 peerDependencies 软链到本机 DSH r
 ```powershell
 npm run build        # 生成 lib/client.js（模块源码 + 两份 CSS + vendor/hls.min.js 内联）
 npm test             # node --test：引擎/播放器/界面控件/影视/版本等单元测试
+npm run test:ui      # 真实 Chromium 播放交互回归（桌面/窄屏、静音媒体、模拟 RPC）
 npm run version:check
 npm run test:live -- --source <URL|本地.js>  # 可选：真实音源导入→搜索→解析→代理音频流冒烟
 node scripts/host-smoke.mjs   # Host 冒烟测试（需本机 DSH runtime 可解析）
 ```
 
+- `npm test` 已包含 `test/ui-playback.test.mjs`；本机缺少 Chromium 时该组用例会自动跳过，可先执行 `npx playwright-core install chromium`。浏览器用例只依赖内存 mock，不访问第三方服务。
+- `src/controls.mjs` 已迁移为标准 ES 模块，由 `scripts/build.mjs` 用 esbuild 独立打包后内联；`player.mjs`、`ui.mjs`、`film-ui.mjs` 等其余浏览器源码暂保持 import-free，由 `moduleBody` 内联。迁移下一模块时在构建脚本增加 esbuild 入口即可，宿主始终只调用一次 `require('react')`。
 - 排查桌面端升级后音乐和影视接口同时返回 404 时，将 `DSH_RUNTIME` 设为解包后的宿主运行时目录，`DSH_PROFILE_DEPS` 设为桌面配置目录（如 `$HOME/.dsh/profiles/desktop`），再运行 `node scripts/host-smoke.mjs`。这样可验证宿主与插件实际使用的不同版本依赖。测试使用独立存储，不改动桌面数据。
-- 改 `src/client.cjs`、`controls.mjs`、`ui.mjs`、`film-ui.mjs`、`cinema.css`、`film.css` 等前端文件后执行 `npm run build`。DSH 开发时客户端 bundle 热更新需宿主端运行同一份构建监听，或重载插件 / 重启。
+- 改 `src/client.cjs`、`controls.mjs`、`ui.mjs`、`music-ui/*.mjs`、`workspace-widgets.mjs`、`film-ui.mjs`、`film.css` 或 `src/styles/cinema/*.css` 等前端文件后执行 `npm run build`。样式片段按文件名排序拼接，新增片段请使用保持顺序的数字前缀。DSH 开发时客户端 bundle 热更新需宿主端运行同一份构建监听，或重载插件 / 重启。
+- DSH 桌面端页面使用 `dsh-app:` 自定义协议。该协议下直接交给 `<audio>` 的代理音频流 `seekable` 范围只有 `0-0`，拖动进度或快进/快退时浏览器会把 `currentTime` 钳回 0；[播放器](../src/player.mjs) 因此在非 HTTP(S) 页面协议下先用 `fetch` 下载完整音频并转为 Blob URL 再播放，Web 端仍保持原来的流式播放。改动播放链路时不要移除这层缓存，否则桌面端“点快进反而从头开始”的问题会复发。
 - `test:live` 使用内存状态，不访问正式存储、不把测试源写成内置；至少读取到一段有效音频头的流才算通过。支持多个 `--source`、`--providers kw,tx`、`--tracks 2`、`--json`，详见 `npm run test:live -- --help`。第三方脚本失效时会给出平台级失败原因，不要求所有声明平台都成功。
 - 仓库内 `.test-results/` 是被忽略的本地验证目录：可放 Playwright 真实浏览器 E2E、独立测试 profile、截图和临时脚本，不作为交付物或发布包内容。真实上游测试还会受本机网络与第三方接口变动影响。
 

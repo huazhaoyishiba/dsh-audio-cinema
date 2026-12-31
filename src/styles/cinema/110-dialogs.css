@@ -1,0 +1,40 @@
+/* ================= 媒体切换确认弹框（音乐 ⇄ 影视） ================= */
+.ac-confirm-layer { position: absolute; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.ac-confirm-backdrop { position: absolute; inset: 0; background: rgba(16, 29, 50, .42); animation: ac-confirm-fade .16s ease both; }
+.ac-confirm-dialog {
+  position: relative; width: min(440px, 100%); padding: 22px 22px 18px; border-radius: 18px;
+  background: #fff; color: #1f2937; border: 1px solid rgba(255, 255, 255, .6);
+  box-shadow: 0 24px 64px rgba(18, 34, 60, .28), 0 4px 14px rgba(18, 34, 60, .12);
+  outline: none; animation: ac-confirm-pop .2s cubic-bezier(.2, .9, .3, 1.2) both;
+}
+.ac-confirm-head { display: flex; align-items: flex-start; gap: 14px; }
+.ac-confirm-mark { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 50%; background: rgba(37, 99, 235, .1); color: #2563eb; }
+.ac-confirm-copy { min-width: 0; flex: 1 1 auto; }
+.ac-confirm-title { margin: 3px 0 0; font-size: 16px; font-weight: 600; line-height: 1.4; color: #1f2937; }
+.ac-confirm-message { margin: 8px 0 0; font-size: 13px; line-height: 1.7; color: #64748b; word-break: break-word; }
+.ac-confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.ac-confirm-btn {
+  min-width: 84px; height: 36px; padding: 0 18px; border-radius: 10px; border: 1px solid #dbe3ee;
+  background: #fff; color: #334155; font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, filter .15s ease, transform .1s ease;
+}
+.ac-confirm-btn:hover { background: #f3f6fb; border-color: #b9c7da; }
+.ac-confirm-btn:active { transform: translateY(1px); }
+.ac-confirm-btn.is-primary { border-color: #2563eb; background: #2563eb; color: #fff; }
+.ac-confirm-btn.is-primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+.ac-confirm-btn:focus-visible { outline: 2px solid var(--ac-focus-color); outline-offset: var(--ac-focus-offset); }
+@keyframes ac-confirm-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ac-confirm-pop { from { opacity: 0; transform: translateY(8px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .ac-confirm-backdrop, .ac-confirm-dialog { animation: none; }
+}
+body[data-ds-dark-theme] .ac-confirm-backdrop { background: rgba(4, 8, 14, .62); }
+body[data-ds-dark-theme] .ac-confirm-dialog { background: #171c25; color: #e9eef6; border-color: #2b3444; box-shadow: 0 24px 64px rgba(0, 0, 0, .6), 0 4px 14px rgba(0, 0, 0, .4); }
+body[data-ds-dark-theme] .ac-confirm-mark { background: rgba(91, 145, 255, .16); color: #9bc0ff; }
+body[data-ds-dark-theme] .ac-confirm-title { color: #e9eef6; }
+body[data-ds-dark-theme] .ac-confirm-message { color: #a8b5c8; }
+body[data-ds-dark-theme] .ac-confirm-btn { background: #1f2632; border-color: #344054; color: #cbd6e6; }
+body[data-ds-dark-theme] .ac-confirm-btn:hover { background: #253044; border-color: #4b6490; color: #9bc0ff; }
+body[data-ds-dark-theme] .ac-confirm-btn.is-primary { background: #356fdc; border-color: #356fdc; color: #fff; }
+body[data-ds-dark-theme] .ac-confirm-btn.is-primary:hover { background: #2f6fe4; border-color: #2f6fe4; color: #fff; }
+

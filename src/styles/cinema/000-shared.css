@@ -1,0 +1,22 @@
+/* 共享设计令牌：音乐/影视共用的焦点色、间距与圆角；颜色继续沿用 ac-root 的冷灰蓝变量。 */
+:where(.ac-root, .af-root, .audio-cinema-float-widget, .audio-cinema-lyric-float) {
+  --ac-focus-color: var(--ac-primary, #2563eb);
+  --ac-focus-color-soft: rgba(59, 130, 246, .55);
+  --ac-focus-color-dark: #6ea8ff;
+  --ac-focus-offset: 2px;
+  --ac-space-xs: 4px;
+  --ac-space-sm: 6px;
+  --ac-space-md: 10px;
+  --ac-space-lg: 14px;
+  --ac-space-xl: 18px;
+  --ac-space-2xl: 24px;
+  --ac-radius-sm: 8px;
+  --ac-radius-md: 10px;
+  --ac-radius-lg: 15px;
+  --ac-radius-pill: 999px;
+}
+/* 低特异性基础焦点样式，组件专属的 :focus-visible 规则可继续覆盖颜色与偏移。 */
+:where(.ac-root, .af-root) :where(button, [role="button"], input[type="range"]):focus-visible {
+  outline: 2px solid var(--ac-focus-color);
+  outline-offset: var(--ac-focus-offset);
+}

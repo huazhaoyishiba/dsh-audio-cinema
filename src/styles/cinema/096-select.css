@@ -1,0 +1,54 @@
+/* ---------- 自定义下拉选择（组件库风格 popover，替换原生 select） ---------- */
+.ac-select { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
+.ac-select-trigger {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
+  max-width: 100%; height: 32px; padding: 0 9px 0 11px; border: 1px solid #d5deeb; border-radius: 9px;
+  background: #fff; color: #334155; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.2;
+  cursor: pointer; white-space: nowrap; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.ac-select-trigger:hover:not(:disabled) { border-color: #a9c4f5; background: #f7faff; color: #1f4fa8; }
+.ac-select-trigger:focus-visible, .ac-select.is-open .ac-select-trigger { outline: none; border-color: var(--ac-primary); box-shadow: 0 0 0 3px rgba(37,99,235, .14); }
+.ac-select-trigger:disabled { opacity: .6; }
+.ac-select.is-disabled .ac-select-trigger:disabled { cursor: default; }
+.ac-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-select-caret { display: inline-flex; flex: 0 0 auto; color: #6b7a90; transition: transform .16s ease; }
+.ac-select.is-open .ac-select-caret { transform: rotate(180deg); }
+.ac-select-caret svg { display: block; }
+.ac-select-menu {
+  position: absolute; top: calc(100% + 6px); z-index: 400; width: max-content;
+  min-width: 100%; max-width: min(280px, calc(100vw - 24px)); max-height: 262px; overflow-y: auto;
+  padding: 5px; border-radius: 12px; background: #fff; color: #1f2937;
+  border: 1px solid #dbe2ee; box-shadow: 0 14px 34px rgba(15,32,58, .18), 0 2px 6px rgba(15,32,58, .08);
+  animation: ac-select-pop .12s ease;
+}
+.ac-select-menu.is-right { right: 0; }
+.ac-select-menu.is-left { left: 0; }
+@keyframes ac-select-pop { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+.ac-select-option {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%;
+  min-height: 32px; padding: 5px 8px 5px 10px; border: 0; border-radius: 8px; background: transparent;
+  color: #2b3442; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.25; text-align: left;
+  cursor: pointer; white-space: nowrap;
+}
+.ac-select-option:hover, .ac-select-option.is-active { background: #edf3fc; color: #1f4fa8; }
+.ac-select-option.is-selected { background: #e3edff; color: #1d4ed8; font-weight: 600; }
+.ac-select-option:focus-visible { outline: 2px solid rgba(37,99,235, .5); outline-offset: -2px; }
+.ac-select-option:disabled { opacity: .45; cursor: default; }
+.ac-select-option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-select-check { flex: 0 0 auto; width: 12px; font-size: 12px; text-align: center; color: #2f6fed; }
+
+/* 工具栏里的「搜索平台 / 搜索范围」紧凑样式（嵌在搜索框右端） */
+.ac-select-scope { display: inline-flex; align-items: center; border-left: 1px solid #d9e0ec; }
+.ac-select-scope .ac-select-trigger { height: 26px; padding: 0 4px 0 9px; border: 0; border-radius: 8px; background: transparent; color: #334155; font-size: 12px; font-weight: 500; gap: 3px; }
+.ac-select-scope .ac-select-trigger:hover:not(:disabled), .ac-select-scope.is-open .ac-select-trigger { background: #eaf0fa; color: #1e4b99; box-shadow: none; }
+.ac-select-scope .ac-select-trigger:focus-visible { box-shadow: 0 0 0 2px rgba(37,99,235, .3); }
+.ac-select-scope .ac-select-caret { color: #64748b; }
+
+/* 设置面板里的音质、搜索范围与站点 */
+.ac-select-setting { flex: 0 0 auto; }
+.ac-select-setting .ac-select-trigger {
+  width: 190px; height: 36px; padding: 0 11px 0 12px; border-radius: 10px;
+  border: 1px solid var(--ac-set-control-border, #d5deeb); background: var(--ac-set-control, #fff); color: var(--ac-set-ink, #1f2937);
+}
+.ac-select-setting .ac-select-caret { color: var(--ac-set-sub, #6b7a90); }
+

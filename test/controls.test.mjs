@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { loadControlsModule } from './helpers/load-controls.mjs';
 
-// 和宿主相同，先提供 React 再加载界面模块。只记录元素和事件，不挂载 DOM。
+// controls.mjs 已迁移为标准 ES 模块，真实构建由 esbuild 打包；
+// 测试中用同一打包器把 react 与 ClipLoader 换成轻量 stub，只记录元素和事件，不挂载 DOM。
 globalThis.React = {
   createElement(type, props, ...children) { return { type, props, children: children.flat() }; },
   useRef(value) { return { current: value }; },
+  useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}]; },
+  useEffect() {},
 };
-const { Toolbar, sourceFileError, ConfirmDialog, OpenSourceCredits, OPEN_SOURCE_CREDITS, message, MessageStack } = await import('../src/controls.mjs');
-delete globalThis.React;
+const controls = await loadControlsModule();
+const { Toolbar, sourceFileError, ConfirmDialog, OpenSourceCredits, OPEN_SOURCE_CREDITS, message, MessageStack } = controls;
 
 for (const film of [false, true]) {
   const module = film ? '影视' : '音乐';
@@ -101,33 +105,28 @@ test('站点只接受 JSON，落雪脚本仅在音乐中可选，两者分别校
 });
 
 test('切换确认弹框关闭时不渲染，打开时给出播放提示并可取消或确认', () => {
-  globalThis.React = { useEffect() {} };
-  try {
-    assert.equal(ConfirmDialog({ open: false, title: 'x', message: 'y' }), null);
-    const actions = [];
-    const dialog = ConfirmDialog({
-      open: true, title: '音乐正在播放',
-      message: '歌曲《青丝》正在播放，切换到影视后将暂停播放，是否切换？',
-      onConfirm: () => actions.push('confirm'), onCancel: () => actions.push('cancel'),
-    });
-    assert.equal(dialog.props['data-switch-confirm'], '');
-    const [backdrop, section] = dialog.children;
-    assert.equal(section.props.role, 'alertdialog');
-    assert.equal(section.props['aria-modal'], 'true');
-    const [head, actionsRow] = section.children;
-    const copy = head.children[1];
-    assert.equal(copy.children[0].children[0], '音乐正在播放');
-    assert.match(copy.children[1].children[0], /歌曲《青丝》正在播放/);
-    const [cancel, confirm] = actionsRow.children;
-    assert.equal(cancel.children[0], '取消');
-    assert.equal(confirm.children[0], '切换');
-    backdrop.props.onClick();
-    cancel.props.onClick();
-    confirm.props.onClick();
-    assert.deepEqual(actions, ['cancel', 'cancel', 'confirm']);
-  } finally {
-    delete globalThis.React;
-  }
+  assert.equal(ConfirmDialog({ open: false, title: 'x', message: 'y' }), null);
+  const actions = [];
+  const dialog = ConfirmDialog({
+    open: true, title: '音乐正在播放',
+    message: '歌曲《青丝》正在播放，切换到影视后将暂停播放，是否切换？',
+    onConfirm: () => actions.push('confirm'), onCancel: () => actions.push('cancel'),
+  });
+  assert.equal(dialog.props['data-switch-confirm'], '');
+  const [backdrop, section] = dialog.children;
+  assert.equal(section.props.role, 'alertdialog');
+  assert.equal(section.props['aria-modal'], 'true');
+  const [head, actionsRow] = section.children;
+  const copy = head.children[1];
+  assert.equal(copy.children[0].children[0], '音乐正在播放');
+  assert.match(copy.children[1].children[0], /歌曲《青丝》正在播放/);
+  const [cancel, confirm] = actionsRow.children;
+  assert.equal(cancel.children[0], '取消');
+  assert.equal(confirm.children[0], '切换');
+  backdrop.props.onClick();
+  cancel.props.onClick();
+  confirm.props.onClick();
+  assert.deepEqual(actions, ['cancel', 'cancel', 'confirm']);
 });
 
 test('全局轻提示统一队列：同组替换、按级别自动消失、最多保留三条', async () => {
@@ -160,11 +159,6 @@ test('全局轻提示统一队列：同组替换、按级别自动消失、最�
 });
 
 test('全局 MessageStack 在应用根部渲染轻提示，并区分成功、警告与错误角色', () => {
-  globalThis.React = {
-    createElement(type, props, ...children) { return { type, props, children: children.flat() }; },
-    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}]; },
-    useEffect() {},
-  };
   try {
     message.clear();
     assert.equal(MessageStack(), null);
@@ -183,6 +177,5 @@ test('全局 MessageStack 在应用根部渲染轻提示，并区分成功、警
     assert.equal(tree.children[2].children[0].children[0], '✕');
   } finally {
     message.clear();
-    delete globalThis.React;
   }
 });

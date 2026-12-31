@@ -1,0 +1,25 @@
+/* ---------- 影视模块宿主（懒挂载于同一面板） ---------- */
+.ac-film-host { position: absolute; inset: 0; z-index: 20; }
+.ac-film-host[hidden] { display: none !important; }
+
+/* ---------- 宿主外壳配色：仅音影院面板激活期间生效 ----------
+   client.cjs 在音影院面板挂载时给 body 加 audio-cinema-host-theme，卸载时移除。
+   DSH 的主题 token 由 ThemePresenter 以行内样式写在 body 上，因此这里用 !important 覆盖：
+   --dsw-specific-sidebar-fill 同时驱动原生左侧栏、Windows 顶部标题栏条（.frame 与 .frame::before）
+   以及底部渐隐；交互色改为蓝色调，让悬浮/选中的宿主行与音影院一致。标签文字保持宿主默认，浅色底下仍是深色字。 */
+body.audio-cinema-host-theme {
+  --dsw-specific-sidebar-fill: #e8eef7 !important;
+  --dsw-alias-interactive-bg-hover: rgba(46,98,180, 0.12) !important;
+  --dsw-alias-interactive-bg-active: rgba(46,98,180, 0.18) !important;
+  --dsw-alias-button-floating-hover: rgba(46,98,180, 0.10) !important;
+  --dsw-alias-border-l3: rgba(46,98,180, 0.22) !important;
+}
+/* 宿主暗色主题下使用中性深灰与蓝色交互态，避免深色界面残留绿色。 */
+body.audio-cinema-host-theme[data-ds-dark-theme] {
+  --dsw-specific-sidebar-fill: #171b23 !important;
+  --dsw-alias-interactive-bg-hover: rgba(109, 160, 255, 0.12) !important;
+  --dsw-alias-interactive-bg-active: rgba(109, 160, 255, 0.18) !important;
+  --dsw-alias-button-floating-hover: rgba(109, 160, 255, 0.10) !important;
+  --dsw-alias-border-l3: rgba(109, 160, 255, 0.20) !important;
+}
+
