@@ -50,7 +50,7 @@
 .acw-card > * { flex: none; }
 .acw-card button { display: inline-flex; align-items: center; justify-content: center; padding: 0; color: inherit; border: 0; background: transparent; cursor: pointer; }
 .acw-card button:disabled { opacity: .45; cursor: default; }
-.acw-card :focus-visible, .acw-style:focus-within { outline: 2px solid var(--acw-accent); outline-offset: -2px; }
+.acw-card :focus-visible { outline: 2px solid var(--acw-accent); outline-offset: -2px; }
 .acw-grip, .acw-head, .acw-art, .acw-top { cursor: grab; touch-action: none; }
 .acw-grip { position: relative; height: 15px; z-index: 1; display: grid; place-items: center; }
 .acw-grip::after { content: ''; width: 30px; height: 3px; border-radius: 3px; background: currentColor; opacity: .2; }
@@ -60,10 +60,12 @@
 .acw-icon-btn, .acw-ctl { flex: none; width: 32px; height: 32px; border-radius: 50%; }
 .acw-card :is(.acw-icon-btn, .acw-ctl):hover:not(:disabled) { background: color-mix(in srgb, currentColor 9%, transparent); }
 .acw-card .acw-ctl:active:not(:disabled) { transform: scale(.94); }
-.acw-style { display: grid; position: relative; place-items: center; }
-.acw-style select { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 .acw-player { position: relative; isolation: isolate; }
-.acw-player .acw-tools { position: absolute; right: 9px; top: 11px; }
+.acw-player .acw-tools { position: absolute; right: 9px; }
+/* 54px 头部内，标题和歌手各占一行，工具按钮对齐标题中心。 */
+.acw-breeze .acw-tools { top: 1px; }
+.acw-breeze .acw-heading { line-height: 24px; }
+.acw-breeze .acw-sub { line-height: 18px; }
 .acw-head { gap: 11px; height: 54px; padding: 0 108px 0 16px; }
 .acw-avatar { display: grid; place-items: center; flex: none; width: 50px; height: 50px; overflow: hidden; border-radius: 11px; background: linear-gradient(140deg,#97bdfc,#444e99); color: #fff; }
 .acw-player .acw-cover-img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
@@ -85,8 +87,8 @@
 .acw-controls .acw-ctl > .ac-icon { transform: scale(1.27); }
 .acw-card .acw-ctl-play { width: 46px; height: 46px; color: #fff; background: #3068ef; box-shadow: 0 5px 12px -3px #3068ef60; }
 .acw-card .acw-controls .acw-ctl-play:hover:not(:disabled) { background: #427aff; }
-/* 与左侧播放模式按钮等宽，保持播放键居中。 */
-.acw-breeze .acw-controls::after { content: ''; flex: 0 0 32px; }
+.acw-card .acw-lyric-toggle { font-size: 16px; font-weight: 600; line-height: 1; }
+.acw-card .acw-lyric-toggle[aria-pressed=true] { color: var(--acw-accent); background: var(--acw-active); }
 .acw-error { margin: 5px 12px; color: #bc4840; font-size: 12px; overflow-wrap: anywhere; }
 .acw-search { margin: 10px 15px 3px; padding: 0 6px 0 11px; gap: 7px; height: 36px; border-radius: 11px; background: var(--acw-field); color: var(--acw-quiet); }
 .acw-search:focus-within { box-shadow: inset 0 0 0 1.5px var(--acw-accent); }

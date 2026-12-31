@@ -8,8 +8,6 @@ const h = React.createElement;
 
 const ICONS = {
   ...mediaIcons,
-  list: '<path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/>',
-  grid: '<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/>',
   headphones: '<path d="M3 15v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/>',
   pause: '<rect fill="currentColor" stroke="none" x="6.5" y="5" width="4" height="14" rx="1"/><rect fill="currentColor" stroke="none" x="13.5" y="5" width="4" height="14" rx="1"/>',
   prev: '<path fill="currentColor" stroke="none" d="M7 6h2v12H7zM19 6.6v10.8a.8.8 0 0 1-1.24.66L9.6 12.66a.8.8 0 0 1 0-1.32l8.16-5.4A.8.8 0 0 1 19 6.6z"/>',

@@ -485,8 +485,8 @@ uiTest('影视播放（desktop）：快速选集只播最后一次，关闭/切�
     await page.locator('.ac-toolbar button[data-nav="film"]').click();
     await page.waitForSelector('.af-root');
     await page.locator('.af-root .ac-toolbar button[data-nav="history"]').click();
-    await page.waitForSelector('.af-history-row');
-    await page.locator('.af-history-row').first().click();
+    await page.waitForSelector('.af-history-card .af-card');
+    await page.locator('.af-history-card .af-card').first().click();
     await page.waitForSelector('.af-stage:not([hidden])');
     await page.waitForFunction(() => {
       const video = document.querySelector('.af-video');
@@ -699,19 +699,38 @@ uiTest('悬浮播放器三种样式切换保留音频、进度和搜索，记住
       window.__harness.setActivePanel('other');
     });
     await page.locator('.acw-float-btn').click();
-    const select = page.locator('.acw-style select');
-    assert.equal(await select.inputValue(), 'breeze');
+    const cycleStyle = page.locator('button.acw-style');
+    await page.waitForSelector('.acw-breeze');
+    assert.equal(await page.locator('.acw-tools select').count(), 0);
     assert.equal(await page.locator('.acw-card [aria-label="调节音量"], .acw-volume-pop').count(), 0);
+    const aligned = await page.locator('.acw-breeze').evaluate(card => {
+      const center = node => {
+        const rect = node.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      const title = center(card.querySelector('.acw-title'));
+      return [...card.querySelectorAll('.acw-tools button')].every(button => Math.abs(center(button) - title) < 1);
+    });
+    assert.ok(aligned, '顶部工具按钮与歌名垂直居中对齐');
     const centerOffset = await page.locator('.acw-card').evaluate(card => {
       const play = card.querySelector('.acw-ctl-play').getBoundingClientRect();
       const box = card.getBoundingClientRect();
       return Math.abs(play.left + play.width / 2 - box.left - box.width / 2);
     });
-    assert.ok(centerOffset < 1, '移除音量后播放按钮仍居中');
+    assert.ok(centerOffset < 1, '歌词开关与播放模式对称，播放按钮仍居中');
+    const lyrics = page.locator('.acw-lyric-toggle');
+    assert.equal(await lyrics.textContent(), '词');
+    await lyrics.click();
+    await page.waitForSelector('[data-audio-cinema-lyrics="true"]');
+    assert.equal(await lyrics.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.ac-lyric-toggle').getAttribute('aria-pressed'), 'true');
+    await lyrics.click();
+    await page.waitForSelector('[data-audio-cinema-lyrics="true"]', { state: 'detached' });
+    assert.equal(await lyrics.getAttribute('aria-pressed'), 'false');
     await page.locator('.acw-search-input').fill('两难');
     await page.waitForFunction(() => document.querySelectorAll('.acw-row').length === 2);
     for (const layout of ['stack', 'vista', 'breeze', 'stack']) {
-      await select.selectOption(layout);
+      await cycleStyle.click();
       await page.waitForSelector('.acw-' + layout);
       assert.equal(await page.locator('.acw-search-input').inputValue(), '两难');
       assert.equal(await page.locator('.acw-row').count(), 2);
@@ -723,7 +742,7 @@ uiTest('悬浮播放器三种样式切换保留音频、进度和搜索，记住
     await page.locator('.acw-cancel').click();
     assert.equal(await page.locator('.acw-row').count(), 120);
     assert.equal(await page.locator('.acw-list').evaluate(el => el.clientHeight), 288);
-    await select.selectOption('vista');
+    await cycleStyle.press('Enter');
     await page.waitForFunction(() => document.querySelector('.acw-art img')?.naturalWidth === 80);
     assert.equal(await page.locator('.acw-list').count(), 0);
     await page.setViewportSize({ width: 320, height: 380 });
@@ -745,7 +764,8 @@ uiTest('悬浮播放器三种样式切换保留音频、进度和搜索，记住
       window.__harness.setActivePanel('other');
     });
     await page.locator('.acw-float-btn').click();
-    assert.equal(await select.inputValue(), 'vista');
+    await page.waitForSelector('.acw-vista');
+    assert.equal(await cycleStyle.getAttribute('aria-label'), '切换样式到清爽常驻');
     assert.deepEqual(errors.map(e => e.message), []);
   } finally {
     await context.close();
@@ -951,6 +971,167 @@ uiTest('歌单过期后后台刷新，离线保留列表和滚动位置，重新
       assert.equal(await page.locator('.ac-playlist-card').count(), 80);
       assert.equal(await page.locator('.ac-catalog').evaluate(el => el.scrollTop), 420);
     }
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+uiTest('影视历史默认宫格，支持窄屏、记住列表、单条移除与确认清空', async () => {
+  const filmHistory = Array.from({ length: 4 }, (_, i) => ({
+    id: String(i), title: '测试影片 ' + i, siteId: 'site-a', videoId: String(i),
+    episodeName: '第1集', updatedAt: Date.now(), progress: i ? 0 : 21, duration: 406,
+  }));
+  const { context, page, errors } = await openUiPage(browser, reactBundle, { harnessOptions: { filmHistory } });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.evaluate(() => window.__harness.mountMain());
+    await page.locator('[data-nav="film"]').click();
+    await page.locator('.af-root [data-nav="history"]').click();
+    const cards = page.locator('.af-history-card');
+    await cards.first().waitFor();
+    assert.equal(await cards.count(), 4);
+    const columns = () => cards.evaluateAll(nodes => new Set(nodes.map(node => node.offsetLeft)).size);
+    assert.equal(await columns(), 4);
+    assert.match(await cards.first().textContent(), /0:21 \/ 6:46/);
+    assert.match(await cards.last().textContent(), /未开始/);
+    const remove = cards.first().locator('.af-card-remove');
+    const removalState = () => remove.evaluate(el => [getComputedStyle(el).opacity, getComputedStyle(el).pointerEvents]);
+    await page.locator('.af-history-tools').hover();
+    assert.deepEqual(await removalState(), ['0', 'none']);
+    await cards.first().locator('.af-card').hover();
+    assert.deepEqual(await removalState(), ['1', 'auto']);
+    assert.equal(await cards.last().locator('.af-card-remove').evaluate(el => getComputedStyle(el).opacity), '0');
+    assert.equal(await cards.first().locator('.af-history-play').evaluate(el => getComputedStyle(el).opacity), '1');
+    await page.setViewportSize({ width: 520, height: 700 });
+    assert.equal(await columns(), 3);
+    await page.locator('.af-history-tools').hover();
+    assert.deepEqual(await removalState(), ['0', 'none']);
+    await cards.first().locator('.af-card').focus();
+    await page.keyboard.press('Tab');
+    assert.deepEqual(await removalState(), ['1', 'auto']);
+    await cards.first().hover();
+    await remove.click();
+    await page.waitForFunction(() => document.querySelectorAll('.af-history-card').length === 3);
+    await page.getByLabel('列表视图').click();
+    await page.waitForSelector('.af-history-row');
+    await page.evaluate(() => { window.__harness.unmountMain(); window.__harness.mountMain(); });
+    await page.waitForSelector('.af-history-row');
+    assert.equal(await page.locator('.af-history-row').count(), 3);
+    await page.getByLabel('卡片视图').click();
+    await page.getByText('清空历史', { exact: true }).click();
+    assert.equal(await cards.count(), 3);
+    await page.getByText('再点一次确认清空').click();
+    await page.getByText('还没有观看记录').waitFor();
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+uiTest('影视详情紧凑布局、简介展开与线路切换', async () => {
+  const { context, page, errors } = await openUiPage(browser, reactBundle, {
+    viewport: { width: 980, height: 800 },
+    harnessOptions: { filmDetail: { name: '暴富系统：我有999个新马甲 动态漫画', summary: '这是一段用来验证完整简介显示的文字。'.repeat(18) } },
+  });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.evaluate(() => window.__harness.mountMain());
+    await page.locator('[data-nav="film"]').click();
+    await page.locator('.af-grid .af-card').first().click();
+    const top = page.locator('.af-detail-top');
+    const summary = page.locator('.af-detail-summary');
+    const toggle = page.locator('.af-summary-toggle');
+    await toggle.waitFor();
+    assert.ok((await top.boundingBox()).height <= 160);
+    assert.equal((await summary.boundingBox()).height, 42);
+    await toggle.click();
+    assert.ok((await summary.boundingBox()).height > 42);
+    await toggle.click();
+    await page.locator('[data-line-index="1"]').click();
+    assert.equal(await page.locator('.af-sub-label').textContent(), '共 1 集');
+    assert.equal(await page.locator('.af-ep').count(), 1);
+    const favorite = page.locator('.af-detail-favorite');
+    const heartColor = () => favorite.locator('.af-icon').evaluate(el => getComputedStyle(el).color);
+    const initialColor = await heartColor();
+    await favorite.click();
+    await page.waitForSelector('.af-detail-favorite[aria-pressed="true"]');
+    assert.equal(await favorite.textContent(), '收藏');
+    assert.equal(await heartColor(), 'rgb(225, 29, 72)');
+    await favorite.click();
+    await page.waitForSelector('.af-detail-favorite[aria-pressed="false"]');
+    assert.equal(await favorite.textContent(), '收藏');
+    assert.equal(await heartColor(), initialColor);
+    await page.setViewportSize({ width: 420, height: 700 });
+    assert.ok(await page.locator('.af-view').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.locator('.af-detail-back').click();
+    await page.waitForSelector('.af-home');
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+uiTest('影视收藏与历史在同一窗口使用等大紧凑卡片，记录较少时不拉伸', async () => {
+  const items = Array.from({ length: 12 }, (_, i) => ({
+    id: String(i), videoId: String(i), siteId: 'site-a', title: '测试长片名'.repeat(6),
+    category: '动漫', episodeName: '第281集', updatedAt: Date.now(), progress: 21, duration: 406,
+  }));
+  const { context, page, errors } = await openUiPage(browser, reactBundle, {
+    harnessOptions: { filmHistory: items.slice(0, 2), filmFavorites: items },
+  });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.evaluate(() => window.__harness.mountMain());
+    await page.locator('[data-nav="film"]').click();
+    const measure = async (nav, selector) => {
+      await page.locator(`.af-root [data-nav="${nav}"]`).click();
+      return page.locator(selector).first().evaluate(el => {
+        const poster = el.querySelector('.af-poster');
+        return [el.offsetWidth, el.offsetHeight, poster.offsetWidth, poster.offsetHeight];
+      });
+    };
+    for (const width of [980, 520, 390, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const favorites = await measure('favorites', '.af-fav-item');
+      const history = await measure('history', '.af-history-card');
+      assert.deepEqual(history, favorites);
+      assert.ok(history[2] <= 156 && history[2] >= 130);
+      assert.ok(Math.abs(history[3] - history[2] * 1.5) <= 1);
+    }
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+uiTest('音乐和影视刷新入口常驻，收藏、历史、详情分别刷新当前内容', async () => {
+  const { context, page, errors } = await openUiPage(browser, reactBundle);
+  try {
+    page.setDefaultTimeout(4000);
+    await page.evaluate(() => window.__harness.mountMain());
+    await page.waitForSelector('.ac-playlist-card');
+    const nav = name => page.locator(`.ac-toolbar [data-nav="${name}"]:visible`);
+    const count = name => page.evaluate(key => window.__harness.calls.filter(([n]) => n === key).length, name);
+    const refresh = async name => {
+      const before = await count(name);
+      await nav('refresh').click();
+      await page.waitForFunction(([key, n]) => window.__harness.calls.filter(([k]) => k === key).length > n, [name, before]);
+    };
+    const x = (await nav('refresh').boundingBox()).x;
+    for (const mode of ['music', 'film']) {
+      if (mode === 'film') {
+        await nav('film').click();
+        await page.waitForSelector('.af-card');
+      }
+      for (const view of ['favorites', 'history']) {
+        await nav(view).click();
+        await refresh(mode === 'film' ? 'filmState' : 'state');
+        await nav('refresh').click();
+        await nav('refresh').click();
+        await page.waitForSelector('.ac-message');
+        assert.deepEqual(await page.locator('.ac-message-text').allTextContents(), ['已刷新']);
+        assert.equal(await nav(view).getAttribute('aria-current'), 'page');
+        assert.ok(Math.abs((await nav('refresh').boundingBox()).x - x) < 2);
+      }
+      await nav(mode).click();
+    }
+    await page.locator('.af-card').first().click();
+    await page.locator('[data-line-index="1"]').click();
+    await refresh('filmDetail');
+    assert.equal(await page.locator('[data-line-index="1"]').getAttribute('aria-pressed'), 'true');
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });

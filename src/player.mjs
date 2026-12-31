@@ -89,6 +89,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   let loadAbort = null;
   let mediaObjectUrl = '';
   let toastSeq = 0;
+  let toastTimer = null;
   let prefs = {};
 
   function abortAudioLoad() {
@@ -152,14 +153,17 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
         return;
       } catch { /* 通知桥异常时退回播放器本地轻提示 */ }
     }
-    const id = ++toastSeq;
-    if (group) state.toasts = state.toasts.filter(item => item.group !== group);
-    state.toasts = [...state.toasts.slice(-2), { id, text, kind, group }];
-    emit();
-    setTimeout(() => {
-      state.toasts = state.toasts.filter((item) => item.id !== id);
+    const current = state.toasts[0];
+    const same = current?.text === text && current?.kind === kind && current?.group === group;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      state.toasts = [];
       emit();
     }, kind === 'error' ? 5200 : 2800);
+    if (!same) {
+      state.toasts = [{ id: ++toastSeq, text, kind, group }];
+      emit();
+    }
   }
 
   const currentTrack = () => (state.queueIndex >= 0 && state.queueIndex < state.queue.length ? state.queue[state.queueIndex] : null);
@@ -183,6 +187,19 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
       state.provider = active?.providers[0]?.id ?? '';
     }
     emit();
+  }
+
+  async function refreshLibrary() {
+    const previous = state.snapshot;
+    try {
+      const next = await rpc.state();
+      if (state.snapshot !== previous) return;
+      if (!previous) state.error = '';
+      applySnapshot(next);
+      toast('已刷新', 'ok', 'library-refresh');
+    } catch (error) {
+      toast('刷新失败：' + errorText(error), 'error', 'library-refresh');
+    }
   }
 
   async function init() {
@@ -743,6 +760,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
   }
 
   function dispose() {
+    clearTimeout(toastTimer);
     savePosition();
     flushVolume();
     abortAudioLoad();
@@ -753,7 +771,7 @@ export function createPlayer({ rpc, audio, storage = null, onToast = null }) {
     state, audio, init, bind, subscribe,
     currentTrack, isFavorite, keyOf,
     setFilmOpen, togglePlay, pause, next, prev, seek, setVolume, toggleMute, cycleMode, setQuality,
-    search, refreshSearch, cancelSearch, setKeyword, setProvider, setView,
+    search, refreshLibrary, refreshSearch, cancelSearch, setKeyword, setProvider, setView,
     toggleFavorite, clearHistory, importSource, activateSource, removeSource, openImport,
     toggleLyrics, toggleFloatLyrics, toggleQueue, removeFromQueue, playList, playAt, toast, dispose,
   };

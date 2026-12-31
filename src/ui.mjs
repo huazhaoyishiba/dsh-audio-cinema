@@ -20,6 +20,7 @@ function MusicShell({ player, rpc, session, onOpenFilm, settingsOpen, onOpenSett
   React.useEffect(() => { if (view === 'search') player.refreshSearch(); }, [view, player]);
   const scroll = useScroll(session, 'music:' + JSON.stringify([active?.id, state.provider, view, state.resultKeyword]), !!snapshot && (!state.searching || state.result.length > 0));
   const refreshList = () => {
+    if (view !== 'search' || !active) return player.refreshLibrary();
     if (state.keyword.trim()) player.search();
     else { session.clear('music:list:'); refresh(); }
   };
@@ -32,7 +33,7 @@ function MusicShell({ player, rpc, session, onOpenFilm, settingsOpen, onOpenSett
   return h(React.Fragment, null,
     h('section', { className: 'ac-main', hidden: state.lyricsOpen },
       h(Controls.Toolbar, {
-        Icon, view, onRefresh: session && view === 'search' && active ? refreshList : null, onView: player.setView, onSwitch: onOpenFilm, settingsOpen, onOpenSettings,
+        Icon, view, onRefresh: refreshList, onView: player.setView, onSwitch: onOpenFilm, settingsOpen, onOpenSettings,
         sourceName: active?.name, query: state.keyword, searching: state.searching,
         onQuery: (value, meta = {}) => {
           if (String(value ?? '').trim()) player.setView('search');

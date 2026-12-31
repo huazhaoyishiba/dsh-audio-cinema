@@ -9,8 +9,8 @@ import { FilmSearchView, mergeFilmSearchResult } from './film-ui/search.mjs';
 import { FilmDetailView } from './film-ui/detail.mjs';
 import { FilmSourcesManager, shouldAutoOpenSiteImport } from './film-ui/sources.mjs';
 import { FilmStage } from './film-ui/stage.mjs';
-import { fmtTime as fmtClock } from './media-time.mjs';
-import { AfIcon, afErr, fmtDate, Poster, StateBlock, EmptyState, ErrorState } from './film-ui/shared.mjs';
+import { FilmHistory } from './film-ui/history.mjs';
+import { AfIcon, afErr, Poster, StateBlock, EmptyState, ErrorState } from './film-ui/shared.mjs';
 export { shouldAutoOpenSiteImport };
 
 const h = React.createElement;
@@ -45,6 +45,7 @@ export function FilmApp({ rpc, session, Hls, onMusic, version = 'dev', settingsO
   const [importBusy, setImportBusy] = React.useState(false);
   const [exportBusy, setExportBusy] = React.useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = React.useState('');
+  const [historyLayout, setHistoryLayout] = React.useState(session?.pref('film:historyLayout') === 'list' ? 'list' : 'grid');
   const [confirmClearHistory, setConfirmClearHistory] = React.useState(false);
   const [busyKey, setBusyKeyState] = React.useState('');
   const [, bumpPlayback] = React.useReducer((n) => n + 1, 0);
@@ -158,17 +159,20 @@ export function FilmApp({ rpc, session, Hls, onMusic, version = 'dev', settingsO
     setLoading(false);
   }, [applySnapshot]);
 
-  const loadState = React.useCallback(async () => {
+  const loadState = React.useCallback(async (manual = false) => {
     const seq = ++loadSeqRef.current;
     try {
       const snap = await rpc.filmState();
-      if (mountedRef.current && seq === loadSeqRef.current) acceptSettings(snap);
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      acceptSettings(snap);
+      if (manual) toast('已刷新');
     } catch (error) {
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
       if (!snapshotRef.current) setFatal(afErr(error));
+      if (manual) toast('刷新失败：' + afErr(error), 'error');
       setLoading(false);
     }
-  }, [rpc, acceptSettings]);
+  }, [rpc, acceptSettings, toast]);
 
   const retryLoad = () => {
     setFatal('');
@@ -535,46 +539,26 @@ export function FilmApp({ rpc, session, Hls, onMusic, version = 'dev', settingsO
         } }, h(AfIcon, { name: 'heartFilled', size: 15 }))))));
   }
 
-  function renderHistory() {
-    const history = snap.history || [];
-    if (!history.length) {
-      return h(EmptyState, { icon: 'history', title: '还没有观看记录', text: '看过的影片会带着进度保存在这里，随时可以接着上次的位置继续看。', actions: [
-        { label: '去搜索影片', icon: 'search', onClick: () => setView('search') },
-      ] });
-    }
-    const clearBtn = h('button', { className: `af-btn ${confirmClearHistory ? 'is-danger' : 'is-ghost'} is-sm`, type: 'button', onClick: clearHistory },
-      h(AfIcon, { name: 'trash', size: 14 }), h('span', null, confirmClearHistory ? '再点一次确认清空' : '清空历史'));
-    return h('div', { className: 'af-history-wrap' },
-      h('div', { className: 'af-result-head' },
-        h('div', { className: 'af-result-summary' }, h('strong', null, '观看历史'), ` 共 ${history.length} 条记录`), clearBtn),
-      h('div', { className: 'af-history' }, history.map((item) => {
-        const progress = Number(item.progress) || 0;
-        const duration = Number(item.duration) || 0;
-        const percent = duration > 0 ? Math.min(100, Math.round((progress / duration) * 100)) : 0;
-        const metaText = [item.siteName, item.lineName, item.episodeName].filter(Boolean).join(' · ');
-        return h('div', {
-          key: item.id || `${item.siteId}:${item.videoId}`, className: 'af-history-row', role: 'button', tabIndex: 0, title: `继续观看 ${item.title}`,
-          onClick: () => resumeHistoryItem(item),
-          onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); resumeHistoryItem(item); } },
-        },
-        h(Poster, { url: item.poster, extra: 'is-thumb' }),
-        h('div', { className: 'af-history-main' },
-          h('div', { className: 'af-history-title' }, item.title),
-          h('div', { className: 'af-history-meta' }, metaText || '未知线路'),
-          h('div', { className: 'af-history-progress' },
-            h('div', { className: 'af-progress-track' }, h('div', { className: 'af-progress-fill', style: { width: `${percent}%` } })),
-            h('span', { className: 'af-history-time' }, duration > 0 ? `${fmtClock(progress)} / ${fmtClock(duration)}` : (progress > 0 ? `看到 ${fmtClock(progress)}` : '未开始')))),
-        h('div', { className: 'af-history-side' },
-          h('span', { className: 'af-history-date' }, fmtDate(item.updatedAt)),
-          h('button', { className: 'af-icon-btn', type: 'button', title: '移除记录', 'aria-label': `移除 ${item.title} 的观看记录`, onClick: (event) => {
-            event.stopPropagation(); act({ type: 'history.remove', id: item.id });
-          } }, h(AfIcon, { name: 'close', size: 16 }))));
-      })));
-  }
-
   const scroll = useScroll(session, 'film:scroll:' + JSON.stringify([currentSite?.id, view,
-    view === 'detail' ? detailKey : view === 'search' ? [scope, keyword] : '']), !loading && !searching && !detailLoading);
-  const refreshList = () => {
+    view === 'history' ? historyLayout : view === 'detail' ? detailKey : view === 'search' ? [scope, keyword] : '']), !loading && !searching && !detailLoading);
+  const refreshList = async () => {
+    if (view === 'detail' && detailKey && !fatal) {
+      if (detailLoading) return;
+      if (!detail) return openDetail(detailSiteId, detailVideoId);
+      try {
+        const next = await rpc.filmDetail({ siteId: detailSiteId, videoId: detailVideoId });
+        if (!mountedRef.current || detailRef.current !== detail || viewRef.current !== 'detail') return;
+        session?.save('film:detail:' + detailKey, next, lifetime.detail);
+        detailRef.current = next;
+        setDetailState(next);
+        setDetailLineState(index => next.lines?.[index] ? index : 0);
+        toast('已刷新');
+      } catch (error) {
+        if (mountedRef.current && detailRef.current === detail) toast('刷新失败：' + afErr(error), 'error');
+      }
+      return;
+    }
+    if (view !== 'search' || !currentSite || fatal) return loadState(true);
     if (searchResult || searchError) runSearch(1, keyword || keywordInput);
     else { session.clear('film:home:'); refreshHome(); }
   };
@@ -591,7 +575,12 @@ export function FilmApp({ rpc, session, Hls, onMusic, version = 'dev', settingsO
   } else if (view === 'favorites') {
     viewNode = renderFavorites();
   } else if (view === 'history') {
-    viewNode = renderHistory();
+    viewNode = h(FilmHistory, {
+      history: snap.history, layout: historyLayout, confirmClearHistory, clearHistory,
+      onLayout: mode => { setHistoryLayout(mode); session?.remember('film:historyLayout', mode); },
+      onSearch: () => setView('search'), onResume: resumeHistoryItem,
+      onRemove: id => act({ type: 'history.remove', id }),
+    });
   } else if (view === 'detail') {
     viewNode = h(FilmDetailView, {
       detail,
@@ -651,7 +640,7 @@ export function FilmApp({ rpc, session, Hls, onMusic, version = 'dev', settingsO
   const film = filmOpen && h('div', { className: 'af-root', 'data-view': view, 'data-version': version || 'dev' },
     h('section', { className: 'ac-main af-main' },
       h(Controls.Toolbar, {
-        Icon: AfIcon, film: true, view, onRefresh: session && view === 'search' && currentSite ? refreshList : null, onView: setView, onSwitch: requestMusicSwitch, settingsOpen, onOpenSettings,
+        Icon: AfIcon, film: true, view, onRefresh: refreshList, onView: setView, onSwitch: requestMusicSwitch, settingsOpen, onOpenSettings,
         sourceName: currentSite?.name, query: keywordInput, onQuery: value => {
           setKeywordInput(value);
           if (!value && view === 'search') resetSearch();

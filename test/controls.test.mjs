@@ -134,7 +134,7 @@ test('切换确认弹框关闭时不渲染，打开时给出播放提示并可�
   assert.deepEqual(actions, ['cancel', 'cancel', 'confirm']);
 });
 
-test('全局轻提示统一队列：同组替换、按级别自动消失、最多保留三条', async () => {
+test('全局轻提示只显示最新一条，重复提示重置计时', async () => {
   message.clear();
   const seen = [];
   const off = message.subscribe((items) => seen.push(items.map((item) => item.id)));
@@ -149,12 +149,18 @@ test('全局轻提示统一队列：同组替换、按级别自动消失、最�
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(message.items.length, 0, '错误提示应按设定时长自动消失');
 
-    message.show('第一条', 'info', { duration: 5000 });
-    message.show('第二条', 'warn', { duration: 5000 });
-    message.show('第三条', 'ok', { duration: 5000 });
-    message.show('第四条', 'error', { duration: 5000 });
-    assert.deepEqual(message.items.map((item) => item.text), ['第二条', '第三条', '第四条']);
-    assert.ok(seen.length >= 4, '订阅者应收到队列变化通知');
+    const refresh = message.show('已刷新', 'ok', { duration: 15 });
+    const count = seen.length;
+    assert.equal(message.show('已刷新', 'ok', { duration: 5000 }), refresh);
+    await new Promise(resolve => setTimeout(resolve, 35));
+    assert.equal(seen.length, count);
+    assert.equal(message.items[0].id, refresh);
+    message.show('第二条', 'warn', { group: 'film' });
+    message.show('第三条', 'info', { group: 'music' });
+    message.dismiss(refresh);
+    message.clear('film');
+    assert.deepEqual(message.items.map(item => item.text), ['第三条']);
+    assert.ok(seen.every(ids => ids.length <= 1));
     message.clear();
     assert.equal(message.items.length, 0);
   } finally {
@@ -167,19 +173,16 @@ test('全局 MessageStack 在应用根部渲染轻提示，并区分成功、警
   try {
     message.clear();
     assert.equal(MessageStack(), null);
-    message.show('导出成功', 'ok', { duration: 5000 });
-    message.show('导入警告', 'warn', { duration: 5000 });
-    message.show('导入失败', 'error', { duration: 5000 });
-    const tree = MessageStack();
-    assert.equal(tree.props.className, 'ac-message-layer');
-    assert.equal(tree.props['data-message-layer'], '');
-    assert.equal(tree.children.length, 3);
-    assert.equal(tree.children[0].props.className, 'ac-message is-ok');
-    assert.equal(tree.children[0].props.role, 'status');
-    assert.equal(tree.children[1].props.className, 'ac-message is-warn');
-    assert.equal(tree.children[2].props.className, 'ac-message is-error');
-    assert.equal(tree.children[2].props.role, 'alert');
-    assert.equal(tree.children[2].children[0].children[0], '✕');
+    for (const [kind, role, mark] of [['ok', 'status', '✓'], ['warn', 'status', '!'], ['error', 'alert', '✕']]) {
+      message.show('测试提示', kind);
+      const tree = MessageStack();
+      assert.equal(tree.props.className, 'ac-message-layer');
+      assert.equal(tree.props['data-message-layer'], '');
+      assert.equal(tree.children.length, 1);
+      assert.equal(tree.children[0].props.className, 'ac-message is-' + kind);
+      assert.equal(tree.children[0].props.role, role);
+      assert.equal(tree.children[0].children[0].children[0], mark);
+    }
   } finally {
     message.clear();
   }

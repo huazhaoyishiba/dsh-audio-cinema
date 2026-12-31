@@ -167,11 +167,13 @@
     const lrc = buildLrc();
     const snapshot = makeSnapshot();
     const filmSnapshot = makeFilmSnapshot();
+    if (options.filmFavorites) filmSnapshot.favorites = options.filmFavorites;
+    if (options.filmHistory) filmSnapshot.history = options.filmHistory;
     const calls = [];
     const clone = (value) => JSON.parse(JSON.stringify(value));
 
     const api = {
-      state: async () => ({ ok: true, value: clone(snapshot) }),
+      state: async () => { calls.push(['state']); return { ok: true, value: clone(snapshot) }; },
       action: async (action) => {
         calls.push(['action', action]);
         if (action.type === 'history.add') {
@@ -240,7 +242,7 @@
         return { ok: true, value: { lyric: lrc } };
       },
       exportSources: async () => ({ ok: true, value: { format: 'audiocinema-music-backup', version: 1, sources: [] } }),
-      filmState: async () => ({ ok: true, value: clone(filmSnapshot) }),
+      filmState: async () => { calls.push(['filmState']); return { ok: true, value: clone(filmSnapshot) }; },
       filmAction: async (action) => {
         calls.push(['filmAction', action]);
         if (action.type === 'history.add') {
@@ -254,6 +256,8 @@
           if (index >= 0) filmSnapshot.favorites.splice(index, 1); else filmSnapshot.favorites.unshift(item);
         } else if (action.type === 'history.clear') {
           filmSnapshot.history = [];
+        } else if (action.type === 'history.remove') {
+          filmSnapshot.history = filmSnapshot.history.filter(item => item.id !== action.id);
         } else if (action.type === 'settings.update') {
           filmSnapshot.settings = { ...filmSnapshot.settings, ...action.settings };
         }
@@ -290,7 +294,7 @@
       },
       filmDetail: async input => {
         calls.push(['filmDetail', input]);
-        return { ok: true, value: makeFilmDetail() };
+        return { ok: true, value: { ...makeFilmDetail(), ...options.filmDetail } };
       },
       filmPlay: async (input) => {
         const delay = filmPlayDelays[filmPlayCursor] || 0;

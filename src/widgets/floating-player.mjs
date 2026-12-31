@@ -11,6 +11,7 @@ export function createFloatingPlayer({ sharedPlayer, uiPrefs, safeStorage, selec
   const WIDGET_MARGIN = 8;
   const STYLE_KEY = 'audio-cinema.workspace-player-style';
   const styles = { breeze: '清爽常驻', stack: '队列优先', vista: '封面随听' };
+  const styleOrder = Object.keys(styles);
   function readStyle() {
     try {
       const value = safeStorage()?.getItem(STYLE_KEY);
@@ -232,8 +233,9 @@ export function createFloatingPlayer({ sharedPlayer, uiPrefs, safeStorage, selec
       onPointerDown: event => startDrag(event, true),
       onPointerMove: moveDrag, onPointerUp: endDrag, onPointerCancel: endDrag,
     };
-    const changeStyle = event => {
-      const value = event.target.value;
+    const nextStyle = styleOrder[(styleOrder.indexOf(layout) + 1) % styleOrder.length];
+    const changeStyle = () => {
+      const value = nextStyle;
       setLayout(value);
       if (value === 'breeze') setFinding(false);
       try { safeStorage()?.setItem(STYLE_KEY, value); } catch { /* 仅记住本次选择 */ }
@@ -247,10 +249,11 @@ export function createFloatingPlayer({ sharedPlayer, uiPrefs, safeStorage, selec
     });
     const toolbar = h('div', { className: 'acw-tools' },
       stack && !searchOpen && searchButton,
-      h('label', { className: 'acw-icon-btn acw-style', title: '切换样式 · ' + styles[layout] },
-        h(Icon, { name: 'grid', size: 16 }),
-        h('select', { value: layout, onChange: changeStyle, 'aria-label': '切换样式' },
-          Object.entries(styles).map(([value, label]) => h('option', { key: value, value }, label)))),
+      h('button', {
+        type: 'button', className: 'acw-icon-btn acw-style', onClick: changeStyle,
+        title: `当前：${styles[layout]}，点击切换到${styles[nextStyle]}`,
+        'aria-label': `切换样式到${styles[nextStyle]}`,
+      }, h(Icon, { name: 'grid', size: 16 })),
       h('button', { type: 'button', className: 'acw-icon-btn', title: '打开音影院', 'aria-label': '打开音影院', onClick: openMain }, h(WidgetIcon, { name: 'panel' })),
       action('chevronDown', '收起', () => { setPos(collapsedPosRef.current); setExpanded(false); }));
     const [modeLabel, modeIcon] = MODE_LABELS[state.mode] || MODE_LABELS.list;
@@ -272,6 +275,12 @@ export function createFloatingPlayer({ sharedPlayer, uiPrefs, safeStorage, selec
         disabled: !track && !playing, onClick: () => player.togglePlay(),
       }, resolving ? h(Spinner, { size: 16, color: breeze ? '#fff' : '#172642' }) : h(WidgetIcon, { name: playing ? 'pause' : 'play', size: 24 })),
       action('next', '下一首', () => player.next(), { className: 'acw-ctl', disabled: !track }),
+      breeze && h('button', {
+        type: 'button', className: 'acw-icon-btn acw-lyric-toggle', disabled: !track,
+        title: !track ? '暂无播放' : state.floatLyrics ? '关闭悬浮歌词' : '开启悬浮歌词',
+        'aria-label': '悬浮歌词', 'aria-pressed': state.floatLyrics,
+        onClick: () => player.toggleFloatLyrics(),
+      }, '词'),
       vista && action('queue', '播放队列', () => {
         if (searchOpen) clearSearch();
         setDrawer(searchOpen || !drawer);

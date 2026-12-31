@@ -32,9 +32,8 @@ export function Spinner({ size = 18, color = 'currentColor', thickness, label = 
 
 const MESSAGE_KINDS = new Set(['ok', 'info', 'warn', 'error']);
 const MESSAGE_DURATIONS = { ok: 3000, info: 3000, warn: 3800, error: 5000 };
-const MESSAGE_LIMIT = 3;
 const messageListeners = new Set();
-const messageTimers = new Map();
+let messageTimer = null;
 let messageSeq = 0;
 let messageItems = [];
 
@@ -44,61 +43,38 @@ function emitMessages() {
   }
 }
 
-function dropMessageTimer(id) {
-  const timer = messageTimers.get(id);
-  if (timer) {
-    clearTimeout(timer);
-    messageTimers.delete(id);
-  }
-}
-
-/** 全局轻提示：音乐、影视与设置管理页共用同一队列、样式和自动消失节奏。 */
+/** 全局仅展示最新一条轻提示，重复提示只重置计时，不重复播放入场动画。 */
 export const message = {
   show(text, kind = 'info', options = {}) {
     const content = String(text ?? '').trim().slice(0, 320);
     if (!content) return '';
     const tone = MESSAGE_KINDS.has(kind) ? kind : 'info';
     const group = options && options.group ? String(options.group) : '';
-    const id = `ac-message-${++messageSeq}`;
-    if (group) {
-      for (const item of messageItems) if (item.group === group) dropMessageTimer(item.id);
-      messageItems = messageItems.filter((item) => item.group !== group);
+    const current = messageItems[0];
+    const same = current?.text === content && current.kind === tone && current.group === group;
+    const id = same ? current.id : `ac-message-${++messageSeq}`;
+    const duration = Number.isFinite(options?.duration) && options.duration > 0
+      ? options.duration : MESSAGE_DURATIONS[tone];
+    clearTimeout(messageTimer);
+    messageTimer = setTimeout(() => message.dismiss(id), duration);
+    if (!same) {
+      messageItems = [{ id, text: content, kind: tone, group }];
+      emitMessages();
     }
-    messageItems = [...messageItems, { id, text: content, kind: tone, group }];
-    while (messageItems.length > MESSAGE_LIMIT) dropMessageTimer(messageItems.shift().id);
-    emitMessages();
-    const duration = options && Number.isFinite(options.duration) && options.duration > 0
-      ? options.duration
-      : (MESSAGE_DURATIONS[tone] || 3000);
-    const timer = setTimeout(() => {
-      messageTimers.delete(id);
-      message.dismiss(id);
-    }, duration);
-    messageTimers.set(id, timer);
     return id;
   },
   dismiss(id) {
-    if (!id) return;
-    dropMessageTimer(id);
-    const next = messageItems.filter((item) => item.id !== id);
-    if (next.length === messageItems.length) return;
-    messageItems = next;
+    if (!id || messageItems[0]?.id !== id) return;
+    clearTimeout(messageTimer);
+    messageTimer = null;
+    messageItems = [];
     emitMessages();
   },
   clear(group) {
-    if (group === undefined || group === null || group === '') {
-      if (!messageItems.length) return;
-      for (const item of messageItems) dropMessageTimer(item.id);
-      messageItems = [];
-      emitMessages();
-      return;
+    const current = messageItems[0];
+    if (current && (group == null || group === '' || current.group === String(group))) {
+      message.dismiss(current.id);
     }
-    const key = String(group);
-    const removed = messageItems.filter((item) => item.group === key);
-    if (!removed.length) return;
-    for (const item of removed) dropMessageTimer(item.id);
-    messageItems = messageItems.filter((item) => item.group !== key);
-    emitMessages();
   },
   subscribe(listener) {
     messageListeners.add(listener);
@@ -379,8 +355,8 @@ export function Toolbar({
           key, type: 'button', 'data-nav': key, 'aria-current': view === key ? 'page' : undefined,
           title: label, 'aria-label': label, onClick: () => navigate(key),
         }, h(Icon, { name: icon, size: 18 }), h('span', { className: 'ac-action-text' }, label))),
-      onRefresh && h('button', {
-        type: 'button', title: '刷新当前列表', 'aria-label': '刷新当前列表', onClick: onRefresh,
+      h('button', {
+        type: 'button', title: view === 'detail' ? '刷新影片详情' : '刷新当前列表', 'aria-label': view === 'detail' ? '刷新影片详情' : '刷新当前列表', 'data-nav': 'refresh', onClick: onRefresh,
       }, h(Icon, { name: 'refresh', size: 17 })),
       h('button', {
         className: 'ac-settings-trigger', type: 'button', title: '设置', 'aria-label': '打开设置',
