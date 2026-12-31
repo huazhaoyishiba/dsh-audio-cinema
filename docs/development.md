@@ -32,7 +32,7 @@ Host 侧（src/host.mjs，cordis 插件入口）
 - **RPC 方法**（命名空间 `cinema`）：音乐 `state / action / search / playlists / playlistTracks / resolve / lyric / exportSources`；影视 `filmState / filmAction / filmExportSites / filmSearch / filmHome / filmBrowse / filmDetail / filmPlay`。入参和返回值均由 `src/protocol.mjs` 的 Typert codec 校验并限制长度。
 - **落雪自定义源脚本怎么跑**：脚本在独立 `worker_threads` Worker 的 `vm` 上下文执行（不暴露 `process` / `require` / 文件系统），提供与落雪 2.x preload 一致的 `globalThis.lx` 接口；`lx.request` 回调交由主线程统一出站请求。搜索由插件内置五平台接口补足，播放地址由脚本 `musicUrl` 返回后再经宿主代理成同源流。纯声明式 JSON 配置不执行代码。
 - **媒体代理**：浏览器不直接访问第三方媒体地址，所有出站请求由宿主发起；音乐播放地址用短时效随机票据换流，不把用户配置里的请求头或签名地址暴露给页面。HLS 播放列表和子列表里的 `URI`（子列表、分片、初始化段、`EXT-X-KEY` 密钥）统一改写到同源 `/audio-cinema/film/part/*`，兼容只认特定 Referer/UA 或 CORS 受限的源。
-- **兼容**：宿主侧同时兼容 DSH 0.1.5-rc.1 时代与 0.4.x 的 `webServer.register`（新版 `resource(request) → Response`，旧版 Node `req/res` 处理器双实现）；Web 路由仅暴露带票据/临时 token 的媒体内容。
+- **兼容**  支持 DSH 0.2.3 及以上版本，保留 Node 处理器和 Web Resource 两种接口。音频和影视路由均显式设置 `auth: 'required'`，通过宿主登录校验后再校验限时播放票据。
 
 ## 目录
 
@@ -95,7 +95,7 @@ scripts/link-dsh.mjs   本地开发时把 peerDependencies 软链到本机 DSH r
 - **DSH 桌面端**：把 tgz 当作本地插件安装——profile 的 `package.json` 中 `dependencies` 添加 `"dsh-audio-cinema": "file:<tgz 绝对路径>"`，`dsh.profile.bundles` 追加 `"dsh-audio-cinema"`，在 profile 目录完成依赖安装并重启桌面端。左侧边栏出现「音影院」即安装成功。
 - **独立测试 profile**：设置 `DSH_HOME` 指向临时目录，用 CLI 启动独立 web profile（不要用 desktop 名字，桌面端独占它），把包解到该 profile 的 `node_modules/dsh-audio-cinema`，并在 profile `package.json` 的 `dsh.profile.bundles` 追加包名后重启。
 
-依赖：Node ≥ 22；DSH runtime ≥ 0.1.5-rc.1（已在本机 0.4.0-rc.1 桌面运行时上验证）。
+需要 Node ≥ 22 和 DSH runtime ≥ 0.2.3。
 
 ## 版本管理
 

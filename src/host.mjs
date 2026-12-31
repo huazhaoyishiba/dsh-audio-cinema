@@ -212,7 +212,7 @@ export async function apply(ctx, config) {
   ctx.provide(NAMESPACE, new CinemaService(engine, film));
   ctx.typert.register({ package: PACKAGE_ID, face: 'host', schemas: [], model: { services: [], events: [], objects: [] }, invocations: INVOCATIONS });
 
-  // 音视频路由使用 DSH 默认准入，代理再校验限时播放票据。
+  // 音视频路由显式要求 DSH 登录，代理再校验限时播放票据。
   // 同时提供 handler 与 resource：0.1.x 的 webServer 只调用 handler，0.4.x 只调用 resource。
   ctx.inject(['webServer'], (scope) => {
     const serveNodeStream = nodeStreamHandler((request) => streamResponse(engine, request), '音频流代理失败');
@@ -220,12 +220,14 @@ export async function apply(ctx, config) {
     scope.effect(() => scope.webServer.register({
       kind: 'prefix',
       path: ROUTE_PATH,
+      auth: 'required',
       resource: (request) => streamResponse(engine, request),
       handler: (req, res) => serveNodeStream(req, res),
     }));
     scope.effect(() => scope.webServer.register({
       kind: 'prefix',
       path: FILM_ROUTE_PATH,
+      auth: 'required',
       resource: (request) => filmResponse(film, request),
       handler: (req, res) => serveNodeFilmStream(req, res),
     }));

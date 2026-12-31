@@ -6,6 +6,8 @@
 
 ## 快速开始
 
+从 v0.5.73 起，音影院需要 DeepSeek Harness 0.2.3 或更高版本。音视频播放需要登录宿主。
+
 1. 下载 `dsh-audio-cinema.tgz`，按[安装说明](docs/development.md#安装)将插件添加到 DeepSeek Harness 桌面端。
 2. 从左侧栏打开「音影院」，选择「音乐」或「影视」。
 3. **插件不内置音源或影视站点。** 首次使用时，按页面提示导入可信的 LX 音源脚本、JSON 音源配置或 zyfun 站点配置。
